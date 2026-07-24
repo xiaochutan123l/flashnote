@@ -19,6 +19,12 @@ describe("desktop window configuration", () => {
       (window) => window.label === "focus",
     );
     expect(focusWindow).toMatchObject({
+      width: 320,
+      height: 280,
+      minWidth: 320,
+      maxWidth: 360,
+      minHeight: 60,
+      maxHeight: 340,
       transparent: true,
       backgroundColor: "#00000000",
       decorations: false,

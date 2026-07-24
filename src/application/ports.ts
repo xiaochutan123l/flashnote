@@ -24,6 +24,7 @@ export interface PlanningGateway {
   createPlanItem(title: string, parentId: string | null): Promise<PlanItem>;
   listPlanItems(): Promise<PlanItem[]>;
   updatePlanItem(id: string, title: string): Promise<PlanItem>;
+  updatePlanDescription(id: string, description: string): Promise<PlanItem>;
   setPlanItemCompleted(id: string, completed: boolean): Promise<PlanItem>;
   deletePlanItem(id: string): Promise<void>;
   addPlanItemToDay(planItemId: string, day: string): Promise<FocusItem>;
@@ -47,11 +48,15 @@ export interface AppSettings {
   rememberCaptureBarPosition: boolean;
   keepFocusWindowVisible: boolean;
   autoCollapseFocusWindow: boolean;
+  captureEntryMode: CaptureEntryMode;
+  focusWindowSize: FocusWindowSize;
 }
 
 export type CaptureBarMode = "expanded" | "collapsed";
 export type FocusWindowMode = "expanded" | "collapsed";
 export type MainView = "inbox" | "today" | "plans" | "history";
+export type CaptureEntryMode = "attached" | "standalone";
+export type FocusWindowSize = "compact" | "standard";
 
 /** OS/window operations are isolated so presentation code remains testable. */
 export interface DesktopGateway {
@@ -74,6 +79,8 @@ export interface DesktopGateway {
   openMainView(view: MainView): Promise<void>;
   setKeepFocusWindowVisible(enabled: boolean): Promise<AppSettings>;
   setAutoCollapseFocusWindow(enabled: boolean): Promise<AppSettings>;
+  setCaptureEntryMode(mode: CaptureEntryMode): Promise<AppSettings>;
+  setFocusWindowSize(size: FocusWindowSize): Promise<AppSettings>;
   subscribeCaptureBarActivation(listener: () => void): Promise<() => void>;
   subscribeFocusWindowActivation(listener: () => void): Promise<() => void>;
   subscribeMainNavigation(listener: (view: MainView) => void): Promise<() => void>;

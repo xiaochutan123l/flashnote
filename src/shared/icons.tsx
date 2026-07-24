@@ -110,3 +110,19 @@ export function ChevronIcon(props: IconProps) {
     </svg>
   );
 }
+
+export function DetailsIcon(props: IconProps) {
+  return (
+    <svg {...defaults} {...props}>
+      <path d="M4 6h16M4 12h16M4 18h10" />
+    </svg>
+  );
+}
+
+export function CollapseAllIcon(props: IconProps) {
+  return (
+    <svg {...defaults} {...props}>
+      <path d="m7 9 5-5 5 5M7 15l5 5 5-5" />
+    </svg>
+  );
+}

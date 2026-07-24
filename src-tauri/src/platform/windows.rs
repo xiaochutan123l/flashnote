@@ -4,7 +4,7 @@ use tauri::{
     WebviewWindowBuilder,
 };
 
-use super::settings::{self, CaptureBarPosition};
+use super::settings::{self, CaptureBarPosition, CaptureEntryMode, FocusWindowSize};
 
 const CAPTURE_WINDOW_LABEL: &str = "capture";
 const CAPTURE_EXPANDED_WIDTH: f64 = 432.0;
@@ -12,10 +12,13 @@ const CAPTURE_EXPANDED_HEIGHT: f64 = 64.0;
 const CAPTURE_COLLAPSED_WIDTH: f64 = 56.0;
 const CAPTURE_COLLAPSED_HEIGHT: f64 = 40.0;
 const FOCUS_WINDOW_LABEL: &str = "focus";
-const FOCUS_EXPANDED_WIDTH: f64 = 360.0;
-const FOCUS_EXPANDED_HEIGHT: f64 = 340.0;
-const FOCUS_COLLAPSED_WIDTH: f64 = 360.0;
-const FOCUS_COLLAPSED_HEIGHT: f64 = 68.0;
+const FOCUS_STANDARD_WIDTH: f64 = 360.0;
+const FOCUS_STANDARD_HEIGHT: f64 = 340.0;
+const FOCUS_COMPACT_WIDTH: f64 = 320.0;
+const FOCUS_COMPACT_HEIGHT: f64 = 280.0;
+const FOCUS_STANDARD_COLLAPSED_HEIGHT: f64 = 68.0;
+const FOCUS_COMPACT_COLLAPSED_HEIGHT: f64 = 60.0;
+const ATTACHED_CAPTURE_GAP: f64 = 8.0;
 
 #[derive(Clone, Copy, Debug, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -50,7 +53,13 @@ pub fn create_configured_windows(app: &mut App) -> tauri::Result<()> {
 /** Centralizes window behavior so OS-specific refinements have one extension point. */
 pub fn show_capture_bar(app: &AppHandle) -> Result<(), String> {
     let window = capture_window(app)?;
-    resize_capture_bar(&window, CaptureBarMode::Expanded)?;
+    resize_capture_bar(app, &window, CaptureBarMode::Expanded)?;
+    let preferences = settings::read(app)?;
+    if preferences.capture_entry_mode == CaptureEntryMode::Attached
+        && !position_capture_below_focus(app, &window)?
+    {
+        restore_capture_bar_position(app)?;
+    }
     window.show().map_err(|error| error.to_string())?;
     window.set_focus().map_err(|error| error.to_string())?;
     app.emit_to(CAPTURE_WINDOW_LABEL, "capture://activated", ())
@@ -65,7 +74,7 @@ pub fn hide_capture_bar(app: &AppHandle) -> Result<(), String> {
 
 /** Changes only native window geometry; visual state stays in the React module. */
 pub fn set_capture_bar_mode(app: &AppHandle, mode: CaptureBarMode) -> Result<(), String> {
-    resize_capture_bar(&capture_window(app)?, mode)
+    resize_capture_bar(app, &capture_window(app)?, mode)
 }
 
 /** Starts the operating system's native drag interaction from the explicit grip. */
@@ -83,7 +92,7 @@ pub fn set_capture_bar_always_on_top(app: &AppHandle, enabled: bool) -> Result<(
 
 pub fn show_focus_window(app: &AppHandle) -> Result<(), String> {
     let window = focus_window(app)?;
-    resize_focus_window(&window, FocusWindowMode::Expanded)?;
+    resize_focus_window(app, &window, FocusWindowMode::Expanded)?;
     window.show().map_err(|error| error.to_string())?;
     window.set_focus().map_err(|error| error.to_string())?;
     app.emit_to(FOCUS_WINDOW_LABEL, "focus://activated", ())
@@ -91,11 +100,18 @@ pub fn show_focus_window(app: &AppHandle) -> Result<(), String> {
 }
 
 pub fn hide_focus_window(app: &AppHandle) -> Result<(), String> {
-    focus_window(app)?.hide().map_err(|error| error.to_string())
+    focus_window(app)?
+        .hide()
+        .map_err(|error| error.to_string())?;
+    if settings::read(app)?.capture_entry_mode == CaptureEntryMode::Attached {
+        hide_capture_bar(app)?;
+    }
+    Ok(())
 }
 
 pub fn set_focus_window_mode(app: &AppHandle, mode: FocusWindowMode) -> Result<(), String> {
-    resize_focus_window(&focus_window(app)?, mode)
+    resize_focus_window(app, &focus_window(app)?, mode)?;
+    sync_attached_capture_bar_position(app)
 }
 
 pub fn start_focus_window_drag(app: &AppHandle) -> Result<(), String> {
@@ -131,6 +147,20 @@ pub fn remember_focus_window_position(app: &AppHandle) -> Result<(), String> {
     settings::remember_focus_window_position(app, position)
 }
 
+/** Keeps the single capture window visually attached while the focus window moves. */
+pub fn sync_attached_capture_bar_position(app: &AppHandle) -> Result<(), String> {
+    if settings::read(app)?.capture_entry_mode != CaptureEntryMode::Attached {
+        return Ok(());
+    }
+    let capture = capture_window(app)?;
+    if !capture.is_visible().map_err(|error| error.to_string())? {
+        return Ok(());
+    }
+    resize_capture_bar(app, &capture, CaptureBarMode::Expanded)?;
+    position_capture_below_focus(app, &capture)?;
+    Ok(())
+}
+
 pub fn show_inbox(app: &AppHandle) -> Result<(), String> {
     let window = app
         .get_webview_window("inbox")
@@ -160,13 +190,78 @@ fn focus_window(app: &AppHandle) -> Result<WebviewWindow, String> {
         .ok_or_else(|| "找不到今日专注浮窗".to_string())
 }
 
+/** Returns false when the focus window is hidden and no attachment was applied. */
+fn position_capture_below_focus(app: &AppHandle, capture: &WebviewWindow) -> Result<bool, String> {
+    let focus = focus_window(app)?;
+    if !focus.is_visible().map_err(|error| error.to_string())? {
+        return Ok(false);
+    }
+
+    let scale_factor = capture.scale_factor().map_err(|error| error.to_string())?;
+    let capture_size = capture.outer_size().map_err(|error| error.to_string())?;
+    let focus_position = focus.outer_position().map_err(|error| error.to_string())?;
+    let focus_size = focus.outer_size().map_err(|error| error.to_string())?;
+    let gap = (ATTACHED_CAPTURE_GAP * scale_factor).round() as i64;
+    let proposed_x = i64::from(focus_position.x)
+        + (i64::from(focus_size.width) - i64::from(capture_size.width)) / 2;
+    let proposed_below_y = i64::from(focus_position.y) + i64::from(focus_size.height) + gap;
+
+    let position = match focus.current_monitor().map_err(|error| error.to_string())? {
+        Some(monitor) => {
+            let work_area = monitor.work_area();
+            let work_bottom = i64::from(work_area.position.y) + i64::from(work_area.size.height);
+            let proposed_y = if proposed_below_y + i64::from(capture_size.height) <= work_bottom {
+                proposed_below_y
+            } else {
+                i64::from(focus_position.y) - i64::from(capture_size.height) - gap
+            };
+            PhysicalPosition::new(
+                clamp_axis(
+                    proposed_x,
+                    work_area.position.x,
+                    work_area.size.width,
+                    capture_size.width,
+                ),
+                clamp_axis(
+                    proposed_y,
+                    work_area.position.y,
+                    work_area.size.height,
+                    capture_size.height,
+                ),
+            )
+        }
+        None => PhysicalPosition::new(clamp_i32(proposed_x), clamp_i32(proposed_below_y)),
+    };
+
+    capture
+        .set_position(position)
+        .map_err(|error| error.to_string())?;
+    Ok(true)
+}
+
 /**
  * Resizes around the current center and clamps the result to the monitor work
  * area. Center anchoring prevents the dot from jumping to an unrelated screen
  * position, while clamping keeps the expanded bar reachable near screen edges.
  */
-fn resize_capture_bar(window: &WebviewWindow, mode: CaptureBarMode) -> Result<(), String> {
+fn resize_capture_bar(
+    app: &AppHandle,
+    window: &WebviewWindow,
+    mode: CaptureBarMode,
+) -> Result<(), String> {
+    let preferences = settings::read(app)?;
+    let attached_width = match preferences.focus_window_size {
+        FocusWindowSize::Compact => FOCUS_COMPACT_WIDTH,
+        FocusWindowSize::Standard => FOCUS_STANDARD_WIDTH,
+    };
+    let attached_to_visible_focus = preferences.capture_entry_mode == CaptureEntryMode::Attached
+        && focus_window(app)?
+            .is_visible()
+            .map_err(|error| error.to_string())?;
     let target = match mode {
+        CaptureBarMode::Expanded if attached_to_visible_focus => {
+            LogicalSize::new(attached_width, CAPTURE_EXPANDED_HEIGHT)
+        }
         CaptureBarMode::Expanded => {
             LogicalSize::new(CAPTURE_EXPANDED_WIDTH, CAPTURE_EXPANDED_HEIGHT)
         }
@@ -178,11 +273,24 @@ fn resize_capture_bar(window: &WebviewWindow, mode: CaptureBarMode) -> Result<()
     resize_around_center(window, target)
 }
 
-fn resize_focus_window(window: &WebviewWindow, mode: FocusWindowMode) -> Result<(), String> {
-    let target = match mode {
-        FocusWindowMode::Expanded => LogicalSize::new(FOCUS_EXPANDED_WIDTH, FOCUS_EXPANDED_HEIGHT),
-        FocusWindowMode::Collapsed => {
-            LogicalSize::new(FOCUS_COLLAPSED_WIDTH, FOCUS_COLLAPSED_HEIGHT)
+fn resize_focus_window(
+    app: &AppHandle,
+    window: &WebviewWindow,
+    mode: FocusWindowMode,
+) -> Result<(), String> {
+    let size = settings::read(app)?.focus_window_size;
+    let target = match (size, mode) {
+        (FocusWindowSize::Compact, FocusWindowMode::Expanded) => {
+            LogicalSize::new(FOCUS_COMPACT_WIDTH, FOCUS_COMPACT_HEIGHT)
+        }
+        (FocusWindowSize::Compact, FocusWindowMode::Collapsed) => {
+            LogicalSize::new(FOCUS_COMPACT_WIDTH, FOCUS_COMPACT_COLLAPSED_HEIGHT)
+        }
+        (FocusWindowSize::Standard, FocusWindowMode::Expanded) => {
+            LogicalSize::new(FOCUS_STANDARD_WIDTH, FOCUS_STANDARD_HEIGHT)
+        }
+        (FocusWindowSize::Standard, FocusWindowMode::Collapsed) => {
+            LogicalSize::new(FOCUS_STANDARD_WIDTH, FOCUS_STANDARD_COLLAPSED_HEIGHT)
         }
     };
     resize_around_center(window, target)

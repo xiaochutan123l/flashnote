@@ -30,6 +30,12 @@ pub trait PlanningRepository: Send + Sync {
     fn list_plan_items(&self) -> AppResult<Vec<PlanItem>>;
     fn get_plan_item(&self, id: &str) -> AppResult<Option<PlanItem>>;
     fn update_plan_title(&self, id: &str, title: &str, updated_at: i64) -> AppResult<()>;
+    fn update_plan_description(
+        &self,
+        id: &str,
+        description: &str,
+        updated_at: i64,
+    ) -> AppResult<()>;
     fn set_plan_completed(
         &self,
         id: &str,

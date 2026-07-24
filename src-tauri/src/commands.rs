@@ -155,6 +155,21 @@ pub fn update_plan_item(
 }
 
 #[tauri::command]
+pub fn update_plan_description(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+    description: String,
+) -> Result<PlanItem, String> {
+    let item = state
+        .planning
+        .update_plan_description(&id, &description)
+        .map_err(|error| error.to_string())?;
+    planning_changed(&app);
+    Ok(item)
+}
+
+#[tauri::command]
 pub fn set_plan_item_completed(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -351,7 +366,7 @@ pub fn set_keep_capture_bar_visible(
     enabled: bool,
 ) -> Result<settings::AppSettings, String> {
     let current = settings::set_keep_capture_bar_visible(&app, enabled)?;
-    if enabled {
+    if enabled && current.capture_entry_mode == settings::CaptureEntryMode::Standalone {
         windows::show_capture_bar(&app)?;
     } else {
         windows::hide_capture_bar(&app)?;
@@ -425,6 +440,34 @@ pub fn set_auto_collapse_focus_window(
     enabled: bool,
 ) -> Result<settings::AppSettings, String> {
     let current = settings::set_auto_collapse_focus_window(&app, enabled)?;
+    settings_changed(&app);
+    Ok(current)
+}
+
+#[tauri::command]
+pub fn set_capture_entry_mode(
+    app: AppHandle,
+    mode: settings::CaptureEntryMode,
+) -> Result<settings::AppSettings, String> {
+    let current = settings::set_capture_entry_mode(&app, mode)?;
+    match mode {
+        settings::CaptureEntryMode::Attached => windows::hide_capture_bar(&app)?,
+        settings::CaptureEntryMode::Standalone if current.keep_capture_bar_visible => {
+            windows::restore_capture_bar_position(&app)?;
+            windows::show_capture_bar(&app)?;
+        }
+        settings::CaptureEntryMode::Standalone => {}
+    }
+    settings_changed(&app);
+    Ok(current)
+}
+
+#[tauri::command]
+pub fn set_focus_window_size(
+    app: AppHandle,
+    size: settings::FocusWindowSize,
+) -> Result<settings::AppSettings, String> {
+    let current = settings::set_focus_window_size(&app, size)?;
     settings_changed(&app);
     Ok(current)
 }

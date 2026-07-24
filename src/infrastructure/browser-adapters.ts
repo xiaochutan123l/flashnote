@@ -9,8 +9,10 @@ import type {
   AppSettings,
   CaptureBarMode,
   CaptureGateway,
+  CaptureEntryMode,
   DesktopGateway,
   FocusWindowMode,
+  FocusWindowSize,
   MainView,
   PlanningGateway,
 } from "../application/ports";
@@ -34,6 +36,8 @@ const defaultSettings: AppSettings = {
   rememberCaptureBarPosition: true,
   keepFocusWindowVisible: false,
   autoCollapseFocusWindow: true,
+  captureEntryMode: "attached",
+  focusWindowSize: "compact",
 };
 
 function readSettings(): AppSettings {
@@ -159,6 +163,7 @@ export class BrowserPlanningGateway implements PlanningGateway {
     const item: PlanItem = {
       id: crypto.randomUUID(),
       title,
+      description: "",
       parentId,
       position: now,
       createdAt: now,
@@ -179,6 +184,17 @@ export class BrowserPlanningGateway implements PlanningGateway {
     return this.changePlan(id, (item) => ({
       ...item,
       title,
+      updatedAt: Date.now(),
+    }));
+  }
+
+  async updatePlanDescription(
+    id: string,
+    description: string,
+  ): Promise<PlanItem> {
+    return this.changePlan(id, (item) => ({
+      ...item,
+      description,
       updatedAt: Date.now(),
     }));
   }
@@ -311,7 +327,10 @@ export class BrowserPlanningGateway implements PlanningGateway {
   }
 
   private plans(): PlanItem[] {
-    return readJson<PlanItem[]>(PLANS_STORAGE_KEY, []);
+    return readJson<PlanItem[]>(PLANS_STORAGE_KEY, []).map((item) => ({
+      ...item,
+      description: item.description ?? "",
+    }));
   }
 
   private focusItems(): FocusItem[] {
@@ -440,6 +459,20 @@ export class BrowserDesktopGateway implements DesktopGateway {
     return writeSettings({
       ...readSettings(),
       autoCollapseFocusWindow: enabled,
+    });
+  }
+
+  async setCaptureEntryMode(mode: CaptureEntryMode): Promise<AppSettings> {
+    return writeSettings({
+      ...readSettings(),
+      captureEntryMode: mode,
+    });
+  }
+
+  async setFocusWindowSize(size: FocusWindowSize): Promise<AppSettings> {
+    return writeSettings({
+      ...readSettings(),
+      focusWindowSize: size,
     });
   }
 

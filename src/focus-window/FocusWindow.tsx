@@ -39,12 +39,6 @@ export function FocusWindow() {
   }, [controller]);
 
   useEffect(() => {
-    void desktop
-      .setFocusWindowMode(phase === "collapsed" ? "collapsed" : "expanded")
-      .catch(() => undefined);
-  }, [desktop, phase]);
-
-  useEffect(() => {
     let unsubscribeSettings: (() => void) | undefined;
     let unsubscribeActivation: (() => void) | undefined;
     let disposed = false;
@@ -56,6 +50,9 @@ export function FocusWindow() {
         enabled: settings.autoCollapseFocusWindow,
         delayMs: settings.captureBarCollapseDelayMs,
       });
+      await desktop.setFocusWindowMode(
+        phase === "collapsed" ? "collapsed" : "expanded",
+      );
     };
 
     void configure();
@@ -75,7 +72,7 @@ export function FocusWindow() {
       unsubscribeSettings?.();
       unsubscribeActivation?.();
     };
-  }, [controller, desktop]);
+  }, [controller, desktop, phase]);
 
   useEffect(() => {
     const blur = () => controller.setFocusWithin(false);

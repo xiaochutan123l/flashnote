@@ -6,7 +6,8 @@ use uuid::Uuid;
 use crate::{
     application::ports::PlanningRepository,
     domain::planning::{
-        normalize_note, normalize_title, validate_day, DailyNote, DailyRecord, FocusItem, PlanItem,
+        normalize_description, normalize_note, normalize_title, validate_day, DailyNote,
+        DailyRecord, FocusItem, PlanItem,
     },
     error::{AppError, AppResult},
 };
@@ -30,6 +31,7 @@ impl PlanningService {
         let item = PlanItem {
             id: Uuid::new_v4().to_string(),
             title: normalize_title(title).map_err(AppError::Validation)?,
+            description: String::new(),
             parent_id: parent_id.map(str::to_string),
             position: now,
             created_at: now,
@@ -49,6 +51,14 @@ impl PlanningService {
         let title = normalize_title(title).map_err(AppError::Validation)?;
         self.repository
             .update_plan_title(id, &title, Utc::now().timestamp_millis())?;
+        self.required_plan(id)
+    }
+
+    pub fn update_plan_description(&self, id: &str, description: &str) -> AppResult<PlanItem> {
+        self.required_plan(id)?;
+        let description = normalize_description(description).map_err(AppError::Validation)?;
+        self.repository
+            .update_plan_description(id, &description, Utc::now().timestamp_millis())?;
         self.required_plan(id)
     }
 

@@ -3,11 +3,15 @@ import {
   localDayKey,
   normalizePlanTitle,
   validateDailyNote,
+  validatePlanDescription,
 } from "./planning";
 
 describe("planning domain", () => {
   it("normalizes plan titles without changing journal formatting", () => {
     expect(normalizePlanTitle("  完成   第一版 ")).toBe("完成 第一版");
+    expect(validatePlanDescription(" 背景：\r\n完成跨平台测试 ")).toBe(
+      "背景：\n完成跨平台测试",
+    );
     expect(validateDailyNote(" 第一行\n第二行 ")).toBe("第一行\n第二行");
   });
 

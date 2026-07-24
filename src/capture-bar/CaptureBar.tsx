@@ -48,6 +48,13 @@ export function CaptureBar() {
   }, [collapseController]);
 
   useEffect(() => {
+    if (
+      collapsePhase === "collapsed" &&
+      settingsRef.current?.captureEntryMode === "attached"
+    ) {
+      void desktop.hideCaptureBar();
+      return;
+    }
     void desktop
       .setCaptureBarMode(collapsePhase === "collapsed" ? "collapsed" : "expanded")
       .catch((cause) => setError(formatError(cause)));
@@ -64,8 +71,9 @@ export function CaptureBar() {
         settingsRef.current = settings;
         collapseController.configure({
           enabled:
-            settings.keepCaptureBarVisible &&
-            settings.autoCollapseCaptureBar,
+            settings.autoCollapseCaptureBar &&
+            (settings.captureEntryMode === "attached" ||
+              settings.keepCaptureBarVisible),
           delayMs: settings.captureBarCollapseDelayMs,
         });
       } catch (cause) {
@@ -101,8 +109,9 @@ export function CaptureBar() {
             settingsRef.current = settings;
             collapseController.configure({
               enabled:
-                settings.keepCaptureBarVisible &&
-                settings.autoCollapseCaptureBar,
+                settings.autoCollapseCaptureBar &&
+                (settings.captureEntryMode === "attached" ||
+                  settings.keepCaptureBarVisible),
               delayMs: settings.captureBarCollapseDelayMs,
             });
           })
@@ -162,7 +171,7 @@ export function CaptureBar() {
 
       const settings =
         settingsRef.current ?? (await desktop.getSettings().catch(() => null));
-      if (settings?.keepCaptureBarVisible) {
+      if (settings && isPersistentCaptureBar(settings)) {
         feedbackTimeoutRef.current = window.setTimeout(() => {
           feedbackTimeoutRef.current = null;
           setSaveState("idle");
@@ -225,7 +234,7 @@ export function CaptureBar() {
     const settings =
       settingsRef.current ?? (await desktop.getSettings().catch(() => null));
     await desktop.openInbox();
-    if (!settings?.keepCaptureBarVisible) {
+    if (!settings || !isPersistentCaptureBar(settings)) {
       await desktop.hideCaptureBar();
     }
   }
@@ -348,4 +357,11 @@ export function CaptureBar() {
 
 function formatError(cause: unknown): string {
   return cause instanceof Error ? cause.message : String(cause);
+}
+
+function isPersistentCaptureBar(settings: AppSettings): boolean {
+  return (
+    settings.captureEntryMode === "standalone" &&
+    settings.keepCaptureBarVisible
+  );
 }

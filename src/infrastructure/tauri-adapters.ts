@@ -13,8 +13,10 @@ import type {
   CaptureGateway,
   DesktopGateway,
   FocusWindowMode,
+  FocusWindowSize,
   MainView,
   PlanningGateway,
+  CaptureEntryMode,
 } from "../application/ports";
 
 /** Thin IPC adapter; command names mirror the Rust command boundary. */
@@ -59,6 +61,10 @@ export class TauriPlanningGateway implements PlanningGateway {
 
   updatePlanItem(id: string, title: string): Promise<PlanItem> {
     return invoke("update_plan_item", { id, title });
+  }
+
+  updatePlanDescription(id: string, description: string): Promise<PlanItem> {
+    return invoke("update_plan_description", { id, description });
   }
 
   setPlanItemCompleted(id: string, completed: boolean): Promise<PlanItem> {
@@ -181,6 +187,14 @@ export class TauriDesktopGateway implements DesktopGateway {
 
   setAutoCollapseFocusWindow(enabled: boolean): Promise<AppSettings> {
     return invoke("set_auto_collapse_focus_window", { enabled });
+  }
+
+  setCaptureEntryMode(mode: CaptureEntryMode): Promise<AppSettings> {
+    return invoke("set_capture_entry_mode", { mode });
+  }
+
+  setFocusWindowSize(size: FocusWindowSize): Promise<AppSettings> {
+    return invoke("set_focus_window_size", { size });
   }
 
   subscribeCaptureBarActivation(listener: () => void): Promise<() => void> {

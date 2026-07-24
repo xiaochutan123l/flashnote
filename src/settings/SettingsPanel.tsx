@@ -48,31 +48,62 @@ export function SettingsPanel({ onClose }: { onClose(): void }) {
             ×
           </button>
         </header>
-        <div className="settings-row">
+        <div className="settings-row settings-row--stacked">
           <div>
-            <strong>悬浮条始终显示</strong>
-            <p>常驻桌面；是否折叠以及等待多久由下方设置决定。</p>
+            <strong>灵感入口</strong>
+            <p>收纳模式不会在启动时额外弹出灵感条；独立模式保留 1.0 的使用方式。</p>
           </div>
-          <button
-            className={`switch ${settings?.keepCaptureBarVisible ? "is-on" : ""}`}
-            role="switch"
-            aria-checked={settings?.keepCaptureBarVisible ?? false}
-            disabled={!settings}
-            onClick={() =>
-              void updateSettings(() =>
-                desktop.setKeepCaptureBarVisible(
-                  !settings!.keepCaptureBarVisible,
-                ),
-              )
-            }
-          >
-            <span />
-          </button>
+          <div className="entry-mode-options" aria-label="灵感入口方式">
+            <button
+              className={settings?.captureEntryMode === "attached" ? "is-active" : ""}
+              disabled={!settings}
+              onClick={() =>
+                void updateSettings(() => desktop.setCaptureEntryMode("attached"))
+              }
+            >
+              收纳到今日专注
+            </button>
+            <button
+              className={settings?.captureEntryMode === "standalone" ? "is-active" : ""}
+              disabled={!settings}
+              onClick={() =>
+                void updateSettings(() => desktop.setCaptureEntryMode("standalone"))
+              }
+            >
+              独立悬浮条
+            </button>
+          </div>
         </div>
+        {settings?.captureEntryMode === "standalone" ? (
+          <div className="settings-row">
+            <div>
+              <strong>独立灵感条始终显示</strong>
+              <p>常驻桌面；是否折叠以及等待多久由下方设置决定。</p>
+            </div>
+            <button
+              className={`switch ${settings.keepCaptureBarVisible ? "is-on" : ""}`}
+              role="switch"
+              aria-checked={settings.keepCaptureBarVisible}
+              onClick={() =>
+                void updateSettings(() =>
+                  desktop.setKeepCaptureBarVisible(
+                    !settings.keepCaptureBarVisible,
+                  ),
+                )
+              }
+            >
+              <span />
+            </button>
+          </div>
+        ) : null}
         <div className="settings-row">
           <div>
-            <strong>离开后自动折叠</strong>
-            <p>鼠标离开且输入框失焦后开始倒计时，与保存动作无关。</p>
+            <strong>灵感输入离开后收起</strong>
+            <p>
+              {settings?.captureEntryMode === "attached"
+                ? "鼠标和焦点离开后收回今日专注；保存后也会自动隐藏。"
+                : "鼠标离开且输入框失焦后开始倒计时，与保存动作无关。"}
+            </p>
           </div>
           <button
             className={`switch ${settings?.autoCollapseCaptureBar ? "is-on" : ""}`}
@@ -120,10 +151,36 @@ export function SettingsPanel({ onClose }: { onClose(): void }) {
             ))}
           </div>
         </div>
+        <div className="settings-row settings-row--stacked">
+          <div>
+            <strong>今日专注浮窗大小</strong>
+            <p>紧凑模式减少占用；标准模式适合当天事项较多的情况。</p>
+          </div>
+          <div className="entry-mode-options" aria-label="今日专注浮窗大小">
+            <button
+              className={settings?.focusWindowSize === "compact" ? "is-active" : ""}
+              disabled={!settings}
+              onClick={() =>
+                void updateSettings(() => desktop.setFocusWindowSize("compact"))
+              }
+            >
+              紧凑
+            </button>
+            <button
+              className={settings?.focusWindowSize === "standard" ? "is-active" : ""}
+              disabled={!settings}
+              onClick={() =>
+                void updateSettings(() => desktop.setFocusWindowSize("standard"))
+              }
+            >
+              标准
+            </button>
+          </div>
+        </div>
         <div className="settings-row">
           <div>
-            <strong>悬浮条始终置顶</strong>
-            <p>保持在其他窗口上方，需要时仍可随时关闭。</p>
+            <strong>灵感输入条始终置顶</strong>
+            <p>无论采用哪种入口，都保持在其他窗口上方。</p>
           </div>
           <button
             className={`switch ${settings?.captureBarAlwaysOnTop ? "is-on" : ""}`}
@@ -186,7 +243,7 @@ export function SettingsPanel({ onClose }: { onClose(): void }) {
         <div className="settings-row">
           <div>
             <strong>记住浮窗位置</strong>
-            <p>重新启动后恢复灵感条和今日专注的位置，并限制在可见屏幕内。</p>
+            <p>恢复今日专注和独立灵感条的位置；收纳模式会自动贴近今日专注。</p>
           </div>
           <button
             className={`switch ${settings?.rememberCaptureBarPosition ? "is-on" : ""}`}
@@ -207,7 +264,7 @@ export function SettingsPanel({ onClose }: { onClose(): void }) {
         <div className="settings-row">
           <div>
             <strong>登录时启动</strong>
-            <p>让悬浮条随系统启动，在需要时随时可用。</p>
+            <p>启动后台服务，并按上面的入口方式恢复需要常驻的浮窗。</p>
           </div>
           <button
             className={`switch ${settings?.launchAtLogin ? "is-on" : ""}`}

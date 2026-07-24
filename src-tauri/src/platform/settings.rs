@@ -17,6 +17,20 @@ pub struct CaptureBarPosition {
     pub center_y: i32,
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CaptureEntryMode {
+    Attached,
+    Standalone,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum FocusWindowSize {
+    Compact,
+    Standard,
+}
+
 /** App-owned preferences that are independent of OS-managed settings. */
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -30,6 +44,8 @@ struct Preferences {
     keep_focus_window_visible: bool,
     auto_collapse_focus_window: bool,
     focus_window_position: Option<CaptureBarPosition>,
+    capture_entry_mode: CaptureEntryMode,
+    focus_window_size: FocusWindowSize,
 }
 
 impl Default for Preferences {
@@ -44,6 +60,8 @@ impl Default for Preferences {
             keep_focus_window_visible: false,
             auto_collapse_focus_window: true,
             focus_window_position: None,
+            capture_entry_mode: CaptureEntryMode::Attached,
+            focus_window_size: FocusWindowSize::Compact,
         }
     }
 }
@@ -60,6 +78,8 @@ pub struct AppSettings {
     pub remember_capture_bar_position: bool,
     pub keep_focus_window_visible: bool,
     pub auto_collapse_focus_window: bool,
+    pub capture_entry_mode: CaptureEntryMode,
+    pub focus_window_size: FocusWindowSize,
 }
 
 pub fn read(app: &AppHandle) -> Result<AppSettings, String> {
@@ -77,6 +97,8 @@ pub fn read(app: &AppHandle) -> Result<AppSettings, String> {
         remember_capture_bar_position: preferences.remember_capture_bar_position,
         keep_focus_window_visible: preferences.keep_focus_window_visible,
         auto_collapse_focus_window: preferences.auto_collapse_focus_window,
+        capture_entry_mode: preferences.capture_entry_mode,
+        focus_window_size: preferences.focus_window_size,
     })
 }
 
@@ -163,6 +185,26 @@ pub fn set_auto_collapse_focus_window(
     })
 }
 
+pub fn set_capture_entry_mode(
+    app: &AppHandle,
+    mode: CaptureEntryMode,
+) -> Result<AppSettings, String> {
+    update_preferences(app, |preferences| {
+        preferences.capture_entry_mode = mode;
+        Ok(())
+    })
+}
+
+pub fn set_focus_window_size(
+    app: &AppHandle,
+    size: FocusWindowSize,
+) -> Result<AppSettings, String> {
+    update_preferences(app, |preferences| {
+        preferences.focus_window_size = size;
+        Ok(())
+    })
+}
+
 pub fn capture_bar_position(app: &AppHandle) -> Result<Option<CaptureBarPosition>, String> {
     let preferences = read_preferences(app)?;
     if preferences.remember_capture_bar_position {
@@ -177,7 +219,9 @@ pub fn remember_capture_bar_position(
     position: CaptureBarPosition,
 ) -> Result<(), String> {
     let mut preferences = read_preferences(app)?;
-    if !preferences.remember_capture_bar_position {
+    if !preferences.remember_capture_bar_position
+        || preferences.capture_entry_mode == CaptureEntryMode::Attached
+    {
         return Ok(());
     }
     preferences.capture_bar_position = Some(position);
@@ -243,7 +287,7 @@ fn write_preferences(app: &AppHandle, preferences: &Preferences) -> Result<(), S
 
 #[cfg(test)]
 mod tests {
-    use super::{Preferences, DEFAULT_COLLAPSE_DELAY_MS};
+    use super::{CaptureEntryMode, FocusWindowSize, Preferences, DEFAULT_COLLAPSE_DELAY_MS};
 
     #[test]
     fn old_preferences_without_new_fields_use_milestone_defaults() {
@@ -262,5 +306,7 @@ mod tests {
         assert!(!preferences.keep_focus_window_visible);
         assert!(preferences.auto_collapse_focus_window);
         assert!(preferences.focus_window_position.is_none());
+        assert_eq!(preferences.capture_entry_mode, CaptureEntryMode::Attached);
+        assert_eq!(preferences.focus_window_size, FocusWindowSize::Compact);
     }
 }

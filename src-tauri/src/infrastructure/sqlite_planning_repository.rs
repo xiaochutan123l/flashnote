@@ -16,6 +16,25 @@ pub struct SqlitePlanningRepository {
     connection: Mutex<Connection>,
 }
 
+/** Adds the 2.0 detail field without rebuilding databases created by earlier previews. */
+fn ensure_plan_description_column(connection: &Connection) -> AppResult<()> {
+    let exists = connection.query_row(
+        "SELECT EXISTS(
+             SELECT 1 FROM pragma_table_info('plan_items') WHERE name = 'description'
+         )",
+        [],
+        |row| row.get::<_, i64>(0),
+    )? != 0;
+    if !exists {
+        connection.execute(
+            "ALTER TABLE plan_items
+             ADD COLUMN description TEXT NOT NULL DEFAULT ''",
+            [],
+        )?;
+    }
+    Ok(())
+}
+
 impl SqlitePlanningRepository {
     pub fn open(path: &Path) -> AppResult<Self> {
         let connection = Connection::open(path)?;
@@ -27,6 +46,7 @@ impl SqlitePlanningRepository {
              CREATE TABLE IF NOT EXISTS plan_items (
                  id           TEXT PRIMARY KEY,
                  title        TEXT NOT NULL,
+                 description  TEXT NOT NULL DEFAULT '',
                  parent_id    TEXT REFERENCES plan_items(id),
                  position     INTEGER NOT NULL,
                  created_at   INTEGER NOT NULL,
@@ -60,6 +80,7 @@ impl SqlitePlanningRepository {
                  updated_at INTEGER NOT NULL
              );",
         )?;
+        ensure_plan_description_column(&connection)?;
         Ok(Self {
             connection: Mutex::new(connection),
         })
@@ -75,6 +96,7 @@ impl SqlitePlanningRepository {
         Ok(PlanItem {
             id: row.get("id")?,
             title: row.get("title")?,
+            description: row.get("description")?,
             parent_id: row.get("parent_id")?,
             position: row.get("position")?,
             created_at: row.get("created_at")?,
@@ -110,11 +132,12 @@ impl PlanningRepository for SqlitePlanningRepository {
     fn insert_plan_item(&self, item: &PlanItem) -> AppResult<()> {
         self.connection()?.execute(
             "INSERT INTO plan_items
-             (id, title, parent_id, position, created_at, updated_at, completed_at, deleted_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, NULL)",
+             (id, title, description, parent_id, position, created_at, updated_at, completed_at, deleted_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, NULL)",
             params![
                 item.id,
                 item.title,
+                item.description,
                 item.parent_id,
                 item.position,
                 item.created_at,
@@ -128,7 +151,7 @@ impl PlanningRepository for SqlitePlanningRepository {
     fn list_plan_items(&self) -> AppResult<Vec<PlanItem>> {
         let connection = self.connection()?;
         let mut statement = connection.prepare(
-            "SELECT id, title, parent_id, position, created_at, updated_at, completed_at
+            "SELECT id, title, description, parent_id, position, created_at, updated_at, completed_at
              FROM plan_items WHERE deleted_at IS NULL
              ORDER BY position, id",
         )?;
@@ -142,7 +165,7 @@ impl PlanningRepository for SqlitePlanningRepository {
         Ok(self
             .connection()?
             .query_row(
-                "SELECT id, title, parent_id, position, created_at, updated_at, completed_at
+                "SELECT id, title, description, parent_id, position, created_at, updated_at, completed_at
                  FROM plan_items WHERE id = ?1 AND deleted_at IS NULL",
                 [id],
                 Self::map_plan,
@@ -155,6 +178,20 @@ impl PlanningRepository for SqlitePlanningRepository {
             "UPDATE plan_items SET title = ?2, updated_at = ?3
              WHERE id = ?1 AND deleted_at IS NULL",
             params![id, title, updated_at],
+        )?;
+        Ok(())
+    }
+
+    fn update_plan_description(
+        &self,
+        id: &str,
+        description: &str,
+        updated_at: i64,
+    ) -> AppResult<()> {
+        self.connection()?.execute(
+            "UPDATE plan_items SET description = ?2, updated_at = ?3
+             WHERE id = ?1 AND deleted_at IS NULL",
+            params![id, description, updated_at],
         )?;
         Ok(())
     }
@@ -342,6 +379,7 @@ mod tests {
     use super::*;
     use crate::application::planning_service::PlanningService;
     use std::sync::Arc;
+    use tempfile::tempdir;
 
     fn service() -> PlanningService {
         PlanningService::new(Arc::new(
@@ -355,6 +393,10 @@ mod tests {
         let plan = service
             .create_plan_item("完成 Flashnote 2.0", None)
             .unwrap();
+        let plan = service
+            .update_plan_description(&plan.id, "验收 Windows 与 macOS 安装包。")
+            .unwrap();
+        assert_eq!(plan.description, "验收 Windows 与 macOS 安装包。");
         let child = service
             .create_plan_item("实现今日专注", Some(&plan.id))
             .unwrap();
@@ -379,5 +421,35 @@ mod tests {
         service.delete_plan_item(&plan.id).unwrap();
         assert!(service.list_plan_items().unwrap().is_empty());
         assert_eq!(service.list_focus_items("2026-07-23").unwrap().len(), 1);
+    }
+
+    #[test]
+    fn existing_planning_database_is_migrated_with_description() {
+        let directory = tempdir().unwrap();
+        let path = directory.path().join("flashnote.sqlite3");
+        let connection = Connection::open(&path).unwrap();
+        connection
+            .execute_batch(
+                "CREATE TABLE plan_items (
+                     id           TEXT PRIMARY KEY,
+                     title        TEXT NOT NULL,
+                     parent_id    TEXT REFERENCES plan_items(id),
+                     position     INTEGER NOT NULL,
+                     created_at   INTEGER NOT NULL,
+                     updated_at   INTEGER NOT NULL,
+                     completed_at INTEGER,
+                     deleted_at   INTEGER
+                 );",
+            )
+            .unwrap();
+        drop(connection);
+
+        let service =
+            PlanningService::new(Arc::new(SqlitePlanningRepository::open(&path).unwrap()));
+        let plan = service.create_plan_item("迁移旧计划", None).unwrap();
+        let updated = service
+            .update_plan_description(&plan.id, "保留原有数据并增加详情。")
+            .unwrap();
+        assert_eq!(updated.description, "保留原有数据并增加详情。");
     }
 }

@@ -68,7 +68,9 @@ pub fn run() {
                 .map_err(Box::<dyn std::error::Error>::from)?;
             platform::windows::restore_focus_window_position(app.handle())
                 .map_err(Box::<dyn std::error::Error>::from)?;
-            if settings.keep_capture_bar_visible {
+            if settings.keep_capture_bar_visible
+                && settings.capture_entry_mode == platform::settings::CaptureEntryMode::Standalone
+            {
                 platform::windows::show_capture_bar(app.handle())
                     .map_err(Box::<dyn std::error::Error>::from)?;
             }
@@ -89,6 +91,7 @@ pub fn run() {
             commands::create_plan_item,
             commands::list_plan_items,
             commands::update_plan_item,
+            commands::update_plan_description,
             commands::set_plan_item_completed,
             commands::delete_plan_item,
             commands::add_plan_item_to_day,
@@ -118,6 +121,8 @@ pub fn run() {
             commands::set_remember_capture_bar_position,
             commands::set_keep_focus_window_visible,
             commands::set_auto_collapse_focus_window,
+            commands::set_capture_entry_mode,
+            commands::set_focus_window_size,
         ])
         .on_window_event(|window, event| {
             match event {
@@ -125,7 +130,11 @@ pub fn run() {
                     // Closing a window hides it; the tray process remains ready for capture.
                     if matches!(window.label(), "inbox" | "capture" | "focus") {
                         api.prevent_close();
-                        let _ = window.hide();
+                        if window.label() == "focus" {
+                            let _ = platform::windows::hide_focus_window(window.app_handle());
+                        } else {
+                            let _ = window.hide();
+                        }
                     }
                 }
                 WindowEvent::Moved(_) if window.label() == "capture" => {
@@ -133,6 +142,8 @@ pub fn run() {
                 }
                 WindowEvent::Moved(_) if window.label() == "focus" => {
                     let _ = platform::windows::remember_focus_window_position(window.app_handle());
+                    let _ =
+                        platform::windows::sync_attached_capture_bar_position(window.app_handle());
                 }
                 _ => {}
             }

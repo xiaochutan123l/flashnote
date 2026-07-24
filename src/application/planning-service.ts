@@ -2,6 +2,7 @@ import type { PlanningGateway } from "./ports";
 import {
   normalizePlanTitle,
   validateDailyNote,
+  validatePlanDescription,
 } from "../domain/planning";
 
 /** Frontend use-case boundary; Rust repeats validation as the trusted boundary. */
@@ -18,6 +19,13 @@ export class PlanningService {
 
   updatePlanItem(id: string, title: string) {
     return this.gateway.updatePlanItem(id, normalizePlanTitle(title));
+  }
+
+  updatePlanDescription(id: string, description: string) {
+    return this.gateway.updatePlanDescription(
+      id,
+      validatePlanDescription(description),
+    );
   }
 
   setPlanItemCompleted(id: string, completed: boolean) {

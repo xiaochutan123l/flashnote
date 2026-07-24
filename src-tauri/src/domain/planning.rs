@@ -2,6 +2,7 @@ use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 
 pub const PLAN_TITLE_LIMIT: usize = 120;
+pub const PLAN_DESCRIPTION_LIMIT: usize = 5_000;
 pub const DAILY_NOTE_LIMIT: usize = 5_000;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -9,6 +10,7 @@ pub const DAILY_NOTE_LIMIT: usize = 5_000;
 pub struct PlanItem {
     pub id: String,
     pub title: String,
+    pub description: String,
     pub parent_id: Option<String>,
     pub position: i64,
     pub created_at: i64,
@@ -58,9 +60,17 @@ pub fn normalize_title(title: &str) -> Result<String, String> {
 }
 
 pub fn normalize_note(content: &str) -> Result<String, String> {
+    normalize_long_text(content, DAILY_NOTE_LIMIT, "每日随笔")
+}
+
+pub fn normalize_description(content: &str) -> Result<String, String> {
+    normalize_long_text(content, PLAN_DESCRIPTION_LIMIT, "计划详情")
+}
+
+fn normalize_long_text(content: &str, limit: usize, label: &str) -> Result<String, String> {
     let normalized = content.trim().replace("\r\n", "\n");
-    if normalized.chars().count() > DAILY_NOTE_LIMIT {
-        return Err(format!("每日随笔不能超过 {DAILY_NOTE_LIMIT} 个字符"));
+    if normalized.chars().count() > limit {
+        return Err(format!("{label}不能超过 {limit} 个字符"));
     }
     Ok(normalized)
 }
@@ -78,6 +88,10 @@ mod tests {
     #[test]
     fn planning_inputs_are_normalized_at_the_domain_boundary() {
         assert_eq!(normalize_title("  发布   第一版 ").unwrap(), "发布 第一版");
+        assert_eq!(
+            normalize_description(" 验收：\r\n跨平台测试 ").unwrap(),
+            "验收：\n跨平台测试"
+        );
         assert_eq!(
             normalize_note(" 今天完成了两项。\r\n").unwrap(),
             "今天完成了两项。"

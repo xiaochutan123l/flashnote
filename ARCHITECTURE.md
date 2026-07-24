@@ -53,7 +53,7 @@ Platform       ──called by───> Tauri command boundary
 
 ### `src/capture-bar`
 
-悬浮输入条是一个独立窗口入口，只关心一次捕捉会话：聚焦、输入、保存、折叠和隐藏。折叠逻辑位于共享的 `src/shared/idle-collapse-controller.ts`，由灵感条和今日专注浮窗共同使用。它只接收指针、焦点和折叠策略，不接收“保存成功”事件，因此保存生命周期与窗口折叠彻底解耦。
+悬浮输入条只有一个窗口实例和一条保存链路，只关心一次捕捉会话：聚焦、输入、保存、折叠和隐藏。设置可以把它收纳到今日专注浮窗下方，也可以使用 1.0 风格的独立悬浮条；两种入口不复制窗口和数据。折叠逻辑位于共享的 `src/shared/idle-collapse-controller.ts`，由灵感条和今日专注浮窗共同使用。它只接收指针、焦点和折叠策略，不接收“保存成功”事件，因此保存生命周期与窗口折叠彻底解耦。
 
 状态机规则：
 
@@ -64,7 +64,8 @@ pointer inside OR focus within
 pointer outside AND focus outside AND auto collapse enabled
   -> pending
   -> configured delay
-  -> collapsed capsule
+  -> attached mode: hide below focus window
+  -> standalone mode: collapsed capsule
 ```
 
 草稿属于 `CaptureBar` 会话状态。折叠只切换展示和原生窗口尺寸，不会清空草稿。
@@ -75,7 +76,7 @@ pointer outside AND focus outside AND auto collapse enabled
 
 ### `src/planning`
 
-- `PlansPage`：长期计划树的增删改、子事项拆分和选入今日。
+- `PlansPage`：长期计划树的增删改、子事项拆分、层级折叠、多行详情和选入今日。树的展开状态属于界面偏好，详情正文属于领域数据；“全部折叠”同时清除展开状态和详情编辑器状态。
 - `TodayFocusPage`：当天清单、唯一当前事项、右键完成、计划选择器和每日随笔。
 - `HistoryPage`：按本地日期读取专注完成情况、随笔和已处理灵感。
 - `use-planning.ts`：统一订阅 `planning://changed`，隔离页面与 IPC 刷新细节。
@@ -84,7 +85,7 @@ pointer outside AND focus outside AND auto collapse enabled
 
 ### `src/focus-window`
 
-今日专注浮窗是第二个独立窗口入口。展开时展示今日清单并允许切换当前事项；折叠时只展示当前事项。它通过“灵感”按钮复用 1.0 捕捉窗，不复制记录逻辑。
+今日专注浮窗是第二个独立窗口入口。展开时展示今日清单并允许切换当前事项；折叠时只展示当前事项。浮窗提供紧凑和标准两组固定尺寸，避免自由尺寸带来布局状态。它通过“灵感”按钮复用唯一的捕捉窗；收纳模式把该窗口定位到今日专注下方，独立模式恢复它自己的位置和 1.0 交互。
 
 ### `src/main-window`
 
@@ -92,7 +93,7 @@ pointer outside AND focus outside AND auto collapse enabled
 
 ### `src/settings`
 
-只承载桌面偏好。当前包含登录启动、两个浮窗的常驻开关、自动折叠、共享折叠延迟、置顶和各自的位置记忆。设置通过 `settings://changed` 广播，已挂载但隐藏的窗口不需要重新创建就能应用最新策略。
+只承载桌面偏好。当前包含登录启动、灵感入口模式、今日专注尺寸、两个浮窗的常驻开关、自动折叠、共享折叠延迟、置顶和各自的位置记忆。设置通过 `settings://changed` 广播，已挂载但隐藏的窗口不需要重新创建就能应用最新策略。
 
 ## 4. Rust 模块
 
@@ -130,7 +131,7 @@ Tauri IPC 边界。命令调用应用服务后发送 `captures://changed` 或 `p
 
 ### `platform`
 
-- `windows.rs`：主窗口、灵感条和今日专注浮窗的显示、隐藏、聚焦、原生拖动、置顶和展开/折叠尺寸切换。
+- `windows.rs`：主窗口、灵感条和今日专注浮窗的显示、隐藏、聚焦、原生拖动、置顶、入口联动和预设尺寸切换。
 - `tray.rs`：三个窗口的托盘入口及退出入口。
 - `settings.rs`：组合操作系统管理的登录启动状态与应用自己的 `preferences.json` 偏好；两个浮窗的位置分别保存为物理中心点。
 
@@ -201,6 +202,7 @@ daily note input stops briefly
 
 - `id` / `parent_id`：通过父引用形成任意层级
 - `title`：计划标题
+- `description`：自动保存的多行详情，最多 5000 字符
 - `is_completed`
 - `created_at` / `updated_at`
 - `deleted_at`：删除计划树时递归软删除

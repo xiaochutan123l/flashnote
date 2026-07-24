@@ -1,6 +1,7 @@
 export interface PlanItem {
   id: string;
   title: string;
+  description: string;
   parentId: string | null;
   position: number;
   createdAt: number;
@@ -33,6 +34,7 @@ export interface DailyRecord {
 }
 
 export const PLAN_TITLE_LIMIT = 120;
+export const PLAN_DESCRIPTION_LIMIT = 5_000;
 export const DAILY_NOTE_LIMIT = 5_000;
 
 export function normalizePlanTitle(title: string): string {
@@ -45,9 +47,21 @@ export function normalizePlanTitle(title: string): string {
 }
 
 export function validateDailyNote(content: string): string {
+  return normalizeLongText(content, DAILY_NOTE_LIMIT, "每日随笔");
+}
+
+export function validatePlanDescription(content: string): string {
+  return normalizeLongText(content, PLAN_DESCRIPTION_LIMIT, "计划详情");
+}
+
+function normalizeLongText(
+  content: string,
+  limit: number,
+  label: string,
+): string {
   const normalized = content.trim().replace(/\r\n/g, "\n");
-  if ([...normalized].length > DAILY_NOTE_LIMIT) {
-    throw new Error(`每日随笔不能超过 ${DAILY_NOTE_LIMIT} 个字符`);
+  if ([...normalized].length > limit) {
+    throw new Error(`${label}不能超过 ${limit} 个字符`);
   }
   return normalized;
 }
