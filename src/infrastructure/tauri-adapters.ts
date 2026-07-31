@@ -1,6 +1,12 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import type { Capture, CaptureFilter, CaptureStatus } from "../domain/capture";
+import type {
+  Capture,
+  CaptureCategory,
+  CaptureFilter,
+  CaptureStatus,
+} from "../domain/capture";
+import type { Task, TaskFilter } from "../domain/task";
 import type {
   DailyNote,
   DailyRecord,
@@ -16,6 +22,7 @@ import type {
   FocusWindowSize,
   MainView,
   PlanningGateway,
+  TaskGateway,
   CaptureEntryMode,
 } from "../application/ports";
 
@@ -33,6 +40,10 @@ export class TauriCaptureGateway implements CaptureGateway {
     return invoke("update_capture", { id, content });
   }
 
+  classify(id: string, category: CaptureCategory): Promise<Capture> {
+    return invoke("classify_capture", { id, category });
+  }
+
   setStatus(id: string, status: CaptureStatus): Promise<Capture> {
     return invoke("set_capture_status", { id, status });
   }
@@ -47,6 +58,44 @@ export class TauriCaptureGateway implements CaptureGateway {
 
   subscribe(listener: () => void): Promise<() => void> {
     return listen("captures://changed", listener);
+  }
+}
+
+export class TauriTaskGateway implements TaskGateway {
+  create(title: string): Promise<Task> {
+    return invoke("create_task", { title });
+  }
+
+  createFromCapture(captureId: string): Promise<Task> {
+    return invoke("create_task_from_capture", { captureId });
+  }
+
+  list(filter: TaskFilter): Promise<Task[]> {
+    return invoke("list_tasks", { filter });
+  }
+
+  update(id: string, title: string): Promise<Task> {
+    return invoke("update_task", { id, title });
+  }
+
+  setCompleted(id: string, completed: boolean): Promise<Task> {
+    return invoke("set_task_completed", { id, completed });
+  }
+
+  delete(id: string): Promise<void> {
+    return invoke("delete_task", { id });
+  }
+
+  restore(id: string): Promise<Task> {
+    return invoke("restore_task", { id });
+  }
+
+  undoConversion(id: string): Promise<void> {
+    return invoke("undo_task_conversion", { id });
+  }
+
+  subscribe(listener: () => void): Promise<() => void> {
+    return listen("tasks://changed", listener);
   }
 }
 
@@ -75,8 +124,20 @@ export class TauriPlanningGateway implements PlanningGateway {
     return invoke("delete_plan_item", { id });
   }
 
+  movePlanItem(
+    id: string,
+    parentId: string | null,
+    position: number,
+  ): Promise<PlanItem> {
+    return invoke("move_plan_item", { id, parentId, position });
+  }
+
   addPlanItemToDay(planItemId: string, day: string): Promise<FocusItem> {
     return invoke("add_plan_item_to_day", { planItemId, day });
+  }
+
+  addTaskToDay(taskId: string, day: string): Promise<FocusItem> {
+    return invoke("add_task_to_day", { taskId, day });
   }
 
   listFocusItems(day: string): Promise<FocusItem[]> {
@@ -195,6 +256,10 @@ export class TauriDesktopGateway implements DesktopGateway {
 
   setFocusWindowSize(size: FocusWindowSize): Promise<AppSettings> {
     return invoke("set_focus_window_size", { size });
+  }
+
+  setShowPlanDragHandles(enabled: boolean): Promise<AppSettings> {
+    return invoke("set_show_plan_drag_handles", { enabled });
   }
 
   subscribeCaptureBarActivation(listener: () => void): Promise<() => void> {

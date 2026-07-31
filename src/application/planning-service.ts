@@ -36,8 +36,16 @@ export class PlanningService {
     return this.gateway.deletePlanItem(id);
   }
 
+  movePlanItem(id: string, parentId: string | null, position: number) {
+    return this.gateway.movePlanItem(id, parentId, Math.max(0, Math.trunc(position)));
+  }
+
   addPlanItemToDay(planItemId: string, day: string) {
     return this.gateway.addPlanItemToDay(planItemId, day);
+  }
+
+  addTaskToDay(taskId: string, day: string) {
+    return this.gateway.addTaskToDay(taskId, day);
   }
 
   listFocusItems(day: string) {

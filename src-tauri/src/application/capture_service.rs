@@ -5,7 +5,7 @@ use uuid::Uuid;
 
 use crate::{
     application::ports::CaptureRepository,
-    domain::capture::{normalize_content, Capture, CaptureFilter, CaptureStatus},
+    domain::capture::{normalize_content, Capture, CaptureCategory, CaptureFilter, CaptureStatus},
     error::{AppError, AppResult},
 };
 
@@ -29,12 +29,28 @@ impl CaptureService {
             id: Uuid::new_v4().to_string(),
             content: normalize_content(content).map_err(AppError::Validation)?,
             status: CaptureStatus::Inbox,
+            category: CaptureCategory::Unclassified,
             created_at: now,
             updated_at: now,
             processed_at: None,
         };
         self.repository.insert(&capture)?;
         Ok(capture)
+    }
+
+    pub fn classify(&self, id: &str, category: CaptureCategory) -> AppResult<Capture> {
+        let capture = self.required(id, false)?;
+        if category == CaptureCategory::Task {
+            return Err(AppError::Validation(
+                "请通过 Todo 转换流程整理这条记录".into(),
+            ));
+        }
+        if capture.status != CaptureStatus::Inbox {
+            return Err(AppError::Validation("只能整理未处理记录".into()));
+        }
+        self.repository
+            .update_category(id, category, Utc::now().timestamp_millis())?;
+        self.required(id, false)
     }
 
     pub fn list(&self, filter: CaptureFilter) -> AppResult<Vec<Capture>> {

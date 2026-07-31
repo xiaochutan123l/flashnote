@@ -191,6 +191,9 @@ export function FocusWindow() {
                 {item.completedAt ? <CheckIcon /> : item.isCurrent ? <span /> : null}
               </button>
               <span>{item.title}</span>
+              <small className={`focus-source ${item.taskId ? "is-task" : ""}`}>
+                {item.taskId ? "Todo" : "计划"}
+              </small>
             </div>
           ))}
         </div>

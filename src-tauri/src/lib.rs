@@ -7,9 +7,13 @@ mod platform;
 
 use std::{fs, sync::Arc};
 
-use application::{capture_service::CaptureService, planning_service::PlanningService};
+use application::{
+    capture_service::CaptureService, planning_service::PlanningService, task_service::TaskService,
+};
 use infrastructure::sqlite_capture_repository::SqliteCaptureRepository;
+use infrastructure::sqlite_database;
 use infrastructure::sqlite_planning_repository::SqlitePlanningRepository;
+use infrastructure::sqlite_task_repository::SqliteTaskRepository;
 use tauri::{Manager, WindowEvent};
 use tauri_plugin_autostart::MacosLauncher;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
@@ -19,6 +23,7 @@ pub const SHORTCUT_LABEL: &str = "CommandOrControl+Shift+Space";
 /** Shared application state contains use-case services, never raw database handles. */
 pub struct AppState {
     pub captures: CaptureService,
+    pub tasks: TaskService,
     pub planning: PlanningService,
 }
 
@@ -36,14 +41,25 @@ pub fn run() {
         .setup(|app| {
             let data_dir = app.path().app_data_dir()?;
             fs::create_dir_all(&data_dir)?;
-            let repository = SqliteCaptureRepository::open(&data_dir.join("flashnote.sqlite3"))
+            let database_path = data_dir.join("flashnote.sqlite3");
+            sqlite_database::prepare(&database_path)
                 .map_err(|error| Box::<dyn std::error::Error>::from(error.to_string()))?;
-            let planning_repository =
-                SqlitePlanningRepository::open(&data_dir.join("flashnote.sqlite3"))
-                    .map_err(|error| Box::<dyn std::error::Error>::from(error.to_string()))?;
+            let capture_repository = Arc::new(
+                SqliteCaptureRepository::open(&database_path)
+                    .map_err(|error| Box::<dyn std::error::Error>::from(error.to_string()))?,
+            );
+            let task_repository = Arc::new(
+                SqliteTaskRepository::open(&database_path)
+                    .map_err(|error| Box::<dyn std::error::Error>::from(error.to_string()))?,
+            );
+            let planning_repository = Arc::new(
+                SqlitePlanningRepository::open(&database_path)
+                    .map_err(|error| Box::<dyn std::error::Error>::from(error.to_string()))?,
+            );
             app.manage(AppState {
-                captures: CaptureService::new(Arc::new(repository)),
-                planning: PlanningService::new(Arc::new(planning_repository)),
+                captures: CaptureService::new(capture_repository.clone()),
+                tasks: TaskService::new(task_repository.clone(), capture_repository),
+                planning: PlanningService::new(planning_repository, task_repository),
             });
 
             // Config-declared windows intentionally have `create: false` so
@@ -85,16 +101,27 @@ pub fn run() {
             commands::create_capture,
             commands::list_captures,
             commands::update_capture,
+            commands::classify_capture,
             commands::set_capture_status,
             commands::delete_capture,
             commands::restore_capture,
+            commands::create_task,
+            commands::create_task_from_capture,
+            commands::list_tasks,
+            commands::update_task,
+            commands::set_task_completed,
+            commands::delete_task,
+            commands::restore_task,
+            commands::undo_task_conversion,
             commands::create_plan_item,
             commands::list_plan_items,
             commands::update_plan_item,
             commands::update_plan_description,
             commands::set_plan_item_completed,
             commands::delete_plan_item,
+            commands::move_plan_item,
             commands::add_plan_item_to_day,
+            commands::add_task_to_day,
             commands::list_focus_items,
             commands::set_current_focus_item,
             commands::set_focus_item_completed,
@@ -123,6 +150,7 @@ pub fn run() {
             commands::set_auto_collapse_focus_window,
             commands::set_capture_entry_mode,
             commands::set_focus_window_size,
+            commands::set_show_plan_drag_handles,
         ])
         .on_window_event(|window, event| {
             match event {

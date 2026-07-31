@@ -1,4 +1,10 @@
-import type { Capture, CaptureFilter, CaptureStatus } from "../domain/capture";
+import type {
+  Capture,
+  CaptureCategory,
+  CaptureFilter,
+  CaptureStatus,
+} from "../domain/capture";
+import type { Task, TaskFilter } from "../domain/task";
 import type {
   DailyNote,
   DailyRecord,
@@ -14,9 +20,22 @@ export interface CaptureGateway {
   create(content: string): Promise<Capture>;
   list(filter: CaptureFilter): Promise<Capture[]>;
   update(id: string, content: string): Promise<Capture>;
+  classify(id: string, category: CaptureCategory): Promise<Capture>;
   setStatus(id: string, status: CaptureStatus): Promise<Capture>;
   delete(id: string): Promise<void>;
   restore(id: string): Promise<Capture>;
+  subscribe(listener: () => void): Promise<() => void>;
+}
+
+export interface TaskGateway {
+  create(title: string): Promise<Task>;
+  createFromCapture(captureId: string): Promise<Task>;
+  list(filter: TaskFilter): Promise<Task[]>;
+  update(id: string, title: string): Promise<Task>;
+  setCompleted(id: string, completed: boolean): Promise<Task>;
+  delete(id: string): Promise<void>;
+  restore(id: string): Promise<Task>;
+  undoConversion(id: string): Promise<void>;
   subscribe(listener: () => void): Promise<() => void>;
 }
 
@@ -27,7 +46,13 @@ export interface PlanningGateway {
   updatePlanDescription(id: string, description: string): Promise<PlanItem>;
   setPlanItemCompleted(id: string, completed: boolean): Promise<PlanItem>;
   deletePlanItem(id: string): Promise<void>;
+  movePlanItem(
+    id: string,
+    parentId: string | null,
+    position: number,
+  ): Promise<PlanItem>;
   addPlanItemToDay(planItemId: string, day: string): Promise<FocusItem>;
+  addTaskToDay(taskId: string, day: string): Promise<FocusItem>;
   listFocusItems(day: string): Promise<FocusItem[]>;
   setCurrentFocusItem(id: string): Promise<FocusItem>;
   setFocusItemCompleted(id: string, completed: boolean): Promise<FocusItem>;
@@ -50,6 +75,7 @@ export interface AppSettings {
   autoCollapseFocusWindow: boolean;
   captureEntryMode: CaptureEntryMode;
   focusWindowSize: FocusWindowSize;
+  showPlanDragHandles: boolean;
 }
 
 export type CaptureBarMode = "expanded" | "collapsed";
@@ -81,6 +107,7 @@ export interface DesktopGateway {
   setAutoCollapseFocusWindow(enabled: boolean): Promise<AppSettings>;
   setCaptureEntryMode(mode: CaptureEntryMode): Promise<AppSettings>;
   setFocusWindowSize(size: FocusWindowSize): Promise<AppSettings>;
+  setShowPlanDragHandles(enabled: boolean): Promise<AppSettings>;
   subscribeCaptureBarActivation(listener: () => void): Promise<() => void>;
   subscribeFocusWindowActivation(listener: () => void): Promise<() => void>;
   subscribeMainNavigation(listener: (view: MainView) => void): Promise<() => void>;

@@ -16,25 +16,6 @@ pub struct SqlitePlanningRepository {
     connection: Mutex<Connection>,
 }
 
-/** Adds the 2.0 detail field without rebuilding databases created by earlier previews. */
-fn ensure_plan_description_column(connection: &Connection) -> AppResult<()> {
-    let exists = connection.query_row(
-        "SELECT EXISTS(
-             SELECT 1 FROM pragma_table_info('plan_items') WHERE name = 'description'
-         )",
-        [],
-        |row| row.get::<_, i64>(0),
-    )? != 0;
-    if !exists {
-        connection.execute(
-            "ALTER TABLE plan_items
-             ADD COLUMN description TEXT NOT NULL DEFAULT ''",
-            [],
-        )?;
-    }
-    Ok(())
-}
-
 impl SqlitePlanningRepository {
     pub fn open(path: &Path) -> AppResult<Self> {
         let connection = Connection::open(path)?;
@@ -61,14 +42,17 @@ impl SqlitePlanningRepository {
              CREATE TABLE IF NOT EXISTS day_focus_items (
                  id           TEXT PRIMARY KEY,
                  day          TEXT NOT NULL,
-                 plan_item_id TEXT NOT NULL REFERENCES plan_items(id),
+                 plan_item_id TEXT REFERENCES plan_items(id),
+                 task_id      TEXT REFERENCES tasks(id),
                  title        TEXT NOT NULL,
                  position     INTEGER NOT NULL,
                  is_current   INTEGER NOT NULL DEFAULT 0 CHECK(is_current IN (0, 1)),
                  created_at   INTEGER NOT NULL,
                  updated_at   INTEGER NOT NULL,
                  completed_at INTEGER,
-                 UNIQUE(day, plan_item_id)
+                 CHECK((plan_item_id IS NOT NULL) <> (task_id IS NOT NULL)),
+                 UNIQUE(day, plan_item_id),
+                 UNIQUE(day, task_id)
              );
 
              CREATE INDEX IF NOT EXISTS idx_day_focus_day_position
@@ -80,7 +64,6 @@ impl SqlitePlanningRepository {
                  updated_at INTEGER NOT NULL
              );",
         )?;
-        ensure_plan_description_column(&connection)?;
         Ok(Self {
             connection: Mutex::new(connection),
         })
@@ -110,6 +93,7 @@ impl SqlitePlanningRepository {
             id: row.get("id")?,
             day: row.get("day")?,
             plan_item_id: row.get("plan_item_id")?,
+            task_id: row.get("task_id")?,
             title: row.get("title")?,
             position: row.get("position")?,
             is_current: row.get::<_, i64>("is_current")? != 0,
@@ -228,6 +212,105 @@ impl PlanningRepository for SqlitePlanningRepository {
         Ok(())
     }
 
+    fn move_plan_item(
+        &self,
+        id: &str,
+        parent_id: Option<&str>,
+        position: i64,
+        updated_at: i64,
+    ) -> AppResult<()> {
+        if parent_id == Some(id) {
+            return Err(AppError::Validation(
+                "不能把计划移动到自己的子项目中".into(),
+            ));
+        }
+        let mut connection = self.connection()?;
+        let transaction = connection.transaction()?;
+        if let Some(parent_id) = parent_id {
+            let is_descendant = transaction.query_row(
+                "WITH RECURSIVE descendants(id) AS (
+                     SELECT id FROM plan_items
+                     WHERE parent_id = ?1 AND deleted_at IS NULL
+                     UNION ALL
+                     SELECT child.id FROM plan_items child
+                     JOIN descendants parent ON child.parent_id = parent.id
+                     WHERE child.deleted_at IS NULL
+                 )
+                 SELECT EXISTS(SELECT 1 FROM descendants WHERE id = ?2)",
+                params![id, parent_id],
+                |row| row.get::<_, i64>(0),
+            )? != 0;
+            if is_descendant {
+                return Err(AppError::Validation(
+                    "不能把计划移动到自己的子项目中".into(),
+                ));
+            }
+        }
+
+        let old_parent: Option<String> = transaction.query_row(
+            "SELECT parent_id FROM plan_items WHERE id = ?1 AND deleted_at IS NULL",
+            [id],
+            |row| row.get(0),
+        )?;
+        let mut target_ids = {
+            let mut statement = transaction.prepare(
+                "SELECT id FROM plan_items
+                 WHERE parent_id IS ?1 AND deleted_at IS NULL AND id <> ?2
+                 ORDER BY position, id",
+            )?;
+            let ids = statement
+                .query_map(params![parent_id, id], |row| row.get::<_, String>(0))?
+                .collect::<Result<Vec<_>, _>>()?;
+            ids
+        };
+        let target_position = usize::try_from(position)
+            .unwrap_or(usize::MAX)
+            .min(target_ids.len());
+        target_ids.insert(target_position, id.to_string());
+
+        transaction.execute(
+            "UPDATE plan_items SET parent_id = ?2, updated_at = ?3
+             WHERE id = ?1 AND deleted_at IS NULL",
+            params![id, parent_id, updated_at],
+        )?;
+        for (index, sibling_id) in target_ids.iter().enumerate() {
+            transaction.execute(
+                "UPDATE plan_items SET position = ?2, updated_at = ?3 WHERE id = ?1",
+                params![
+                    sibling_id,
+                    i64::try_from(index).unwrap_or(i64::MAX) * 1024,
+                    updated_at
+                ],
+            )?;
+        }
+
+        if old_parent.as_deref() != parent_id {
+            let old_ids = {
+                let mut statement = transaction.prepare(
+                    "SELECT id FROM plan_items
+                     WHERE parent_id IS ?1 AND deleted_at IS NULL
+                     ORDER BY position, id",
+                )?;
+                let ids = statement
+                    .query_map([old_parent.as_deref()], |row| row.get::<_, String>(0))?
+                    .collect::<Result<Vec<_>, _>>()?;
+                ids
+            };
+            for (index, sibling_id) in old_ids.iter().enumerate() {
+                transaction.execute(
+                    "UPDATE plan_items SET position = ?2, updated_at = ?3 WHERE id = ?1",
+                    params![
+                        sibling_id,
+                        i64::try_from(index).unwrap_or(i64::MAX) * 1024,
+                        updated_at
+                    ],
+                )?;
+            }
+        }
+        transaction.commit()?;
+        Ok(())
+    }
+
     fn focus_exists(&self, day: &str, plan_item_id: &str) -> AppResult<bool> {
         Ok(self.connection()?.query_row(
             "SELECT EXISTS(
@@ -238,16 +321,27 @@ impl PlanningRepository for SqlitePlanningRepository {
         )? != 0)
     }
 
+    fn task_focus_exists(&self, day: &str, task_id: &str) -> AppResult<bool> {
+        Ok(self.connection()?.query_row(
+            "SELECT EXISTS(
+                 SELECT 1 FROM day_focus_items WHERE day = ?1 AND task_id = ?2
+             )",
+            params![day, task_id],
+            |row| row.get::<_, i64>(0),
+        )? != 0)
+    }
+
     fn insert_focus_item(&self, item: &FocusItem) -> AppResult<()> {
         self.connection()?.execute(
             "INSERT INTO day_focus_items
-             (id, day, plan_item_id, title, position, is_current,
+             (id, day, plan_item_id, task_id, title, position, is_current,
               created_at, updated_at, completed_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
             params![
                 item.id,
                 item.day,
                 item.plan_item_id,
+                item.task_id,
                 item.title,
                 item.position,
                 i64::from(item.is_current),
@@ -262,7 +356,7 @@ impl PlanningRepository for SqlitePlanningRepository {
     fn list_focus_items(&self, day: &str) -> AppResult<Vec<FocusItem>> {
         let connection = self.connection()?;
         let mut statement = connection.prepare(
-            "SELECT id, day, plan_item_id, title, position, is_current,
+            "SELECT id, day, plan_item_id, task_id, title, position, is_current,
                     created_at, updated_at, completed_at
              FROM day_focus_items WHERE day = ?1
              ORDER BY position, id",
@@ -277,7 +371,7 @@ impl PlanningRepository for SqlitePlanningRepository {
         Ok(self
             .connection()?
             .query_row(
-                "SELECT id, day, plan_item_id, title, position, is_current,
+                "SELECT id, day, plan_item_id, task_id, title, position, is_current,
                         created_at, updated_at, completed_at
                  FROM day_focus_items WHERE id = ?1",
                 [id],
@@ -378,18 +472,25 @@ impl PlanningRepository for SqlitePlanningRepository {
 mod tests {
     use super::*;
     use crate::application::planning_service::PlanningService;
+    use crate::infrastructure::{sqlite_database, sqlite_task_repository::SqliteTaskRepository};
     use std::sync::Arc;
-    use tempfile::tempdir;
+    use tempfile::{tempdir, TempDir};
 
-    fn service() -> PlanningService {
-        PlanningService::new(Arc::new(
-            SqlitePlanningRepository::open(Path::new(":memory:")).unwrap(),
-        ))
+    fn service() -> (TempDir, PlanningService) {
+        let directory = tempdir().unwrap();
+        let path = directory.path().join("flashnote.sqlite3");
+        sqlite_database::prepare(&path).unwrap();
+        let tasks = Arc::new(SqliteTaskRepository::open(&path).unwrap());
+        let planning = PlanningService::new(
+            Arc::new(SqlitePlanningRepository::open(&path).unwrap()),
+            tasks,
+        );
+        (directory, planning)
     }
 
     #[test]
     fn plans_focus_and_daily_archive_share_a_coherent_lifecycle() {
-        let service = service();
+        let (_directory, service) = service();
         let plan = service
             .create_plan_item("完成 Flashnote 2.0", None)
             .unwrap();
@@ -424,32 +525,24 @@ mod tests {
     }
 
     #[test]
-    fn existing_planning_database_is_migrated_with_description() {
-        let directory = tempdir().unwrap();
-        let path = directory.path().join("flashnote.sqlite3");
-        let connection = Connection::open(&path).unwrap();
-        connection
-            .execute_batch(
-                "CREATE TABLE plan_items (
-                     id           TEXT PRIMARY KEY,
-                     title        TEXT NOT NULL,
-                     parent_id    TEXT REFERENCES plan_items(id),
-                     position     INTEGER NOT NULL,
-                     created_at   INTEGER NOT NULL,
-                     updated_at   INTEGER NOT NULL,
-                     completed_at INTEGER,
-                     deleted_at   INTEGER
-                 );",
-            )
-            .unwrap();
-        drop(connection);
+    fn plans_can_reorder_and_move_without_creating_cycles() {
+        let (_directory, service) = service();
+        let root = service.create_plan_item("根计划", None).unwrap();
+        let first = service.create_plan_item("第一项", Some(&root.id)).unwrap();
+        let second = service.create_plan_item("第二项", Some(&root.id)).unwrap();
 
-        let service =
-            PlanningService::new(Arc::new(SqlitePlanningRepository::open(&path).unwrap()));
-        let plan = service.create_plan_item("迁移旧计划", None).unwrap();
-        let updated = service
-            .update_plan_description(&plan.id, "保留原有数据并增加详情。")
+        service
+            .move_plan_item(&second.id, Some(&root.id), 0)
             .unwrap();
-        assert_eq!(updated.description, "保留原有数据并增加详情。");
+        let children = service
+            .list_plan_items()
+            .unwrap()
+            .into_iter()
+            .filter(|item| item.parent_id.as_deref() == Some(&root.id))
+            .collect::<Vec<_>>();
+        assert_eq!(children[0].id, second.id);
+        assert!(service
+            .move_plan_item(&root.id, Some(&first.id), 0)
+            .is_err());
     }
 }

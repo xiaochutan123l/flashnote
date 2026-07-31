@@ -4,12 +4,19 @@
  * future task module and should reference a capture instead of extending this type.
  */
 export type CaptureStatus = "inbox" | "processed";
-export type CaptureFilter = "all" | CaptureStatus;
+export type CaptureCategory = "unclassified" | "idea" | "task";
+export type CaptureFilter =
+  | "all"
+  | CaptureStatus
+  | "unclassified"
+  | "idea"
+  | "archive";
 
 export interface Capture {
   id: string;
   content: string;
   status: CaptureStatus;
+  category: CaptureCategory;
   createdAt: number;
   updatedAt: number;
   processedAt: number | null;
@@ -32,4 +39,3 @@ export function validateCaptureContent(content: string): string {
   }
   return normalized;
 }
-

@@ -4,6 +4,7 @@ import type { FocusItem } from "../domain/planning";
 import { formatDay, localDayKey } from "../domain/planning";
 import { CheckIcon, PlanIcon, SparkIcon, TodayIcon } from "../shared/icons";
 import { useTodayPlanning } from "./use-planning";
+import { useTasks } from "../inbox/use-tasks";
 
 export function TodayFocusPage({
   onOpenPlans,
@@ -13,18 +14,27 @@ export function TodayFocusPage({
   const { planning, desktop } = useServices();
   const day = localDayKey();
   const { plans, focusItems, note, loading, error } = useTodayPlanning(day);
+  const { tasks } = useTasks("active");
   const [noteText, setNoteText] = useState("");
   const [noteState, setNoteState] = useState<"idle" | "saving" | "saved">("idle");
   const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null);
   const noteInitialized = useRef(false);
 
   const selectedPlanIds = useMemo(
-    () => new Set(focusItems.map((item) => item.planItemId)),
+    () =>
+      new Set(
+        focusItems.flatMap((item) => (item.planItemId ? [item.planItemId] : [])),
+      ),
     [focusItems],
   );
   const availablePlans = plans.filter(
     (item) => !item.completedAt && !selectedPlanIds.has(item.id),
   );
+  const selectedTaskIds = useMemo(
+    () => new Set(focusItems.flatMap((item) => (item.taskId ? [item.taskId] : []))),
+    [focusItems],
+  );
+  const availableTasks = tasks.filter((item) => !selectedTaskIds.has(item.id));
   const menuItem = focusItems.find((item) => item.id === menu?.id);
 
   useEffect(() => {
@@ -122,6 +132,9 @@ export function TodayFocusPage({
                   {item.completedAt ? <CheckIcon /> : item.isCurrent ? <span /> : null}
                 </button>
                 <span className="focus-item-title">{item.title}</span>
+                <span className={`focus-source ${item.taskId ? "is-task" : ""}`}>
+                  {item.taskId ? "Todo" : "计划"}
+                </span>
               </div>
             ))}
           </div>
@@ -145,10 +158,28 @@ export function TodayFocusPage({
         <aside className="plan-picker">
           <div className="section-heading">
             <div>
-              <h2>从计划中选择</h2>
+              <h2>从 Todo 或计划中选择</h2>
               <span>只放今天真正要推进的事项</span>
             </div>
           </div>
+          {availableTasks.length ? (
+            <>
+              <p className="plan-picker-group-label">Todo</p>
+              <div className="plan-picker-list">
+                {availableTasks.slice(0, 8).map((item) => (
+                  <button
+                    key={item.id}
+                    onClick={() => void planning.addTaskToDay(item.id, day)}
+                  >
+                    <TodayIcon />
+                    <span>{item.title}</span>
+                    <b>＋</b>
+                  </button>
+                ))}
+              </div>
+            </>
+          ) : null}
+          <p className="plan-picker-group-label">计划</p>
           <div className="plan-picker-list">
             {availablePlans.slice(0, 12).map((item) => (
               <button
@@ -160,10 +191,10 @@ export function TodayFocusPage({
                 <b>＋</b>
               </button>
             ))}
-            {availablePlans.length === 0 ? (
+            {availablePlans.length === 0 && availableTasks.length === 0 ? (
               <div className="plan-picker-empty">
                 <SparkIcon />
-                <span>{plans.length ? "可选计划都已加入今天" : "还没有长期计划"}</span>
+                <span>可选 Todo 和计划都已加入今天</span>
               </div>
             ) : null}
           </div>

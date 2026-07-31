@@ -18,6 +18,7 @@ import {
   CollapseAllIcon,
   DetailsIcon,
   EditIcon,
+  MoveIcon,
   PlanIcon,
   PlusIcon,
   TrashIcon,
@@ -34,7 +35,7 @@ interface TreeRow {
 }
 
 export function PlansPage() {
-  const { planning } = useServices();
+  const { planning, desktop } = useServices();
   const day = localDayKey();
   const { plans, focusItems, loading, error } = useTodayPlanning(day);
   const [title, setTitle] = useState("");
@@ -44,6 +45,16 @@ export function PlansPage() {
   const [editingTitle, setEditingTitle] = useState("");
   const [expandedIds, setExpandedIds] = useState(loadExpandedPlans);
   const [detailIds, setDetailIds] = useState<Set<string>>(() => new Set());
+  const [showDragHandles, setShowDragHandles] = useState(false);
+  const [draggingId, setDraggingId] = useState<string | null>(null);
+  const [dropTargetId, setDropTargetId] = useState<string | null>(null);
+  const [dropAfter, setDropAfter] = useState(false);
+  const [movingId, setMovingId] = useState<string | null>(null);
+  const [moveParentId, setMoveParentId] = useState("");
+  const [toast, setToast] = useState<{
+    message: string;
+    undo?: () => void;
+  } | null>(null);
 
   const rows = useMemo(
     () => flattenPlanTree(plans, expandedIds),
@@ -54,7 +65,10 @@ export function PlansPage() {
     [rows],
   );
   const selectedIds = useMemo(
-    () => new Set(focusItems.map((item) => item.planItemId)),
+    () =>
+      new Set(
+        focusItems.flatMap((item) => (item.planItemId ? [item.planItemId] : [])),
+      ),
     [focusItems],
   );
   const allClosed =
@@ -63,6 +77,19 @@ export function PlansPage() {
   useEffect(() => {
     localStorage.setItem(EXPANDED_PLANS_KEY, JSON.stringify([...expandedIds]));
   }, [expandedIds]);
+
+  useEffect(() => {
+    let dispose: (() => void) | undefined;
+    const refresh = () =>
+      desktop.getSettings().then((settings) => {
+        setShowDragHandles(settings.showPlanDragHandles);
+      });
+    void refresh();
+    void desktop.subscribeSettingsChange(refresh).then((unsubscribe) => {
+      dispose = unsubscribe;
+    });
+    return () => dispose?.();
+  }, [desktop]);
 
   async function createRoot(event: FormEvent) {
     event.preventDefault();
@@ -117,7 +144,65 @@ export function PlansPage() {
     setEditingId(null);
   }
 
+  function openMoveDialog(item: PlanItem) {
+    setMovingId(item.id);
+    setMoveParentId(item.parentId ?? "");
+  }
+
+  async function moveWithUndo(
+    item: PlanItem,
+    parentId: string | null,
+    position: number,
+  ) {
+    const oldSiblings = plans
+      .filter((candidate) => candidate.parentId === item.parentId)
+      .sort((left, right) => left.position - right.position);
+    const oldPosition = oldSiblings.findIndex((candidate) => candidate.id === item.id);
+    await planning.movePlanItem(item.id, parentId, position);
+    setToast({
+      message: "计划已移动",
+      undo: () => {
+        void planning.movePlanItem(
+          item.id,
+          item.parentId,
+          Math.max(oldPosition, 0),
+        );
+        setToast(null);
+      },
+    });
+    window.setTimeout(() => setToast(null), 4_200);
+  }
+
+  async function dropAt(target: PlanItem) {
+    if (!draggingId || draggingId === target.id) return;
+    const dragged = plans.find((item) => item.id === draggingId);
+    if (!dragged || dragged.parentId !== target.parentId) return;
+    const remaining = plans
+      .filter(
+        (item) => item.parentId === target.parentId && item.id !== dragged.id,
+      )
+      .sort((left, right) => left.position - right.position);
+    const targetIndex = remaining.findIndex((item) => item.id === target.id);
+    await moveWithUndo(
+      dragged,
+      target.parentId,
+      Math.max(targetIndex + (dropAfter ? 1 : 0), 0),
+    );
+    setDraggingId(null);
+    setDropTargetId(null);
+    setDropAfter(false);
+  }
+
+  const movingItem = plans.find((item) => item.id === movingId) ?? null;
+  const invalidMoveTargets = movingItem
+    ? collectDescendantIds(plans, movingItem.id)
+    : new Set<string>();
+  const moveCandidates = plans.filter(
+    (item) => item.id !== movingId && !invalidMoveTargets.has(item.id),
+  );
+
   return (
+    <>
     <section className="main-content">
       <header className="inbox-header">
         <div>
@@ -157,9 +242,50 @@ export function PlansPage() {
         {rows.map(({ item, depth, hasChildren, visible }) => (
           <div key={item.id} hidden={!visible}>
             <div
-              className={`plan-row ${item.completedAt ? "is-completed" : ""}`}
+              className={`plan-row ${item.completedAt ? "is-completed" : ""} ${
+                dropTargetId === item.id ? "is-drop-target" : ""
+              } ${dropTargetId === item.id && dropAfter ? "is-drop-after" : ""}`}
               style={{ paddingLeft: `${10 + Math.min(depth, 6) * 24}px` }}
+              onContextMenu={(event) => {
+                event.preventDefault();
+                openMoveDialog(item);
+              }}
+              onDragOver={(event) => {
+                const dragged = plans.find((candidate) => candidate.id === draggingId);
+                if (dragged?.parentId !== item.parentId || dragged.id === item.id) return;
+                event.preventDefault();
+                setDropTargetId(item.id);
+                const bounds = event.currentTarget.getBoundingClientRect();
+                setDropAfter(event.clientY > bounds.top + bounds.height / 2);
+              }}
+              onDragLeave={() => {
+                if (dropTargetId === item.id) setDropTargetId(null);
+              }}
+              onDrop={(event) => {
+                event.preventDefault();
+                void dropAt(item);
+              }}
             >
+              {showDragHandles ? (
+                <button
+                  className="plan-drag-handle"
+                  draggable
+                  title="拖动调整同级顺序"
+                  aria-label={`拖动“${item.title}”调整顺序`}
+                  onDragStart={(event) => {
+                    event.dataTransfer.effectAllowed = "move";
+                    event.dataTransfer.setData("text/plain", item.id);
+                    setDraggingId(item.id);
+                  }}
+                  onDragEnd={() => {
+                    setDraggingId(null);
+                    setDropTargetId(null);
+                    setDropAfter(false);
+                  }}
+                >
+                  <span />
+                </button>
+              ) : null}
               {hasChildren ? (
                 <button
                   className={`plan-expand ${expandedIds.has(item.id) ? "is-expanded" : ""}`}
@@ -228,6 +354,9 @@ export function PlansPage() {
                 >
                   <EditIcon />
                 </button>
+                <button title="移动到其他项目" onClick={() => openMoveDialog(item)}>
+                  <MoveIcon />
+                </button>
                 <button
                   className="plan-add-today"
                   disabled={selectedIds.has(item.id) || Boolean(item.completedAt)}
@@ -280,6 +409,64 @@ export function PlansPage() {
         ))}
       </div>
     </section>
+    {movingItem ? (
+      <div className="modal-backdrop" onMouseDown={() => setMovingId(null)}>
+        <section
+          className="plan-move-dialog"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="plan-move-title"
+          onMouseDown={(event) => event.stopPropagation()}
+        >
+          <p className="eyebrow">调整项目层级</p>
+          <h2 id="plan-move-title">移动“{movingItem.title}”</h2>
+          <p>选择新的所属项目；该事项的所有子项目会一起移动。</p>
+          <label>
+            移动到
+            <select
+              value={moveParentId}
+              onChange={(event) => setMoveParentId(event.target.value)}
+            >
+              <option value="">顶层</option>
+              {moveCandidates.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {planPathLabel(plans, item)}
+                </option>
+              ))}
+            </select>
+          </label>
+          <footer>
+            <button className="secondary-button" onClick={() => setMovingId(null)}>
+              取消
+            </button>
+            <button
+              className="primary-button"
+              onClick={() => {
+                const parentId = moveParentId || null;
+                const position = plans.filter(
+                  (item) => item.parentId === parentId && item.id !== movingItem.id,
+                ).length;
+                void moveWithUndo(movingItem, parentId, position).then(() => {
+                  if (parentId) {
+                    setExpandedIds((current) => new Set(current).add(parentId));
+                  }
+                  setMovingId(null);
+                });
+              }}
+            >
+              移动
+            </button>
+          </footer>
+        </section>
+      </div>
+    ) : null}
+    {toast ? (
+      <div className="toast" role="status">
+        {toast.message}
+        {toast.undo ? <button onClick={toast.undo}>撤销</button> : null}
+      </div>
+    ) : null}
+    </>
   );
 }
 
@@ -388,4 +575,35 @@ function loadExpandedPlans(): Set<string> {
   } catch {
     return new Set();
   }
+}
+
+function collectDescendantIds(items: PlanItem[], parentId: string): Set<string> {
+  const descendants = new Set<string>();
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const item of items) {
+      if (
+        item.parentId &&
+        (item.parentId === parentId || descendants.has(item.parentId)) &&
+        !descendants.has(item.id)
+      ) {
+        descendants.add(item.id);
+        changed = true;
+      }
+    }
+  }
+  return descendants;
+}
+
+function planPathLabel(items: PlanItem[], item: PlanItem): string {
+  const parts = [item.title];
+  let parentId = item.parentId;
+  while (parentId) {
+    const parent = items.find((candidate) => candidate.id === parentId);
+    if (!parent) break;
+    parts.unshift(parent.title);
+    parentId = parent.parentId;
+  }
+  return parts.join(" / ");
 }

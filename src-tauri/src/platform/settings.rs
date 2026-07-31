@@ -46,6 +46,7 @@ struct Preferences {
     focus_window_position: Option<CaptureBarPosition>,
     capture_entry_mode: CaptureEntryMode,
     focus_window_size: FocusWindowSize,
+    show_plan_drag_handles: bool,
 }
 
 impl Default for Preferences {
@@ -62,6 +63,7 @@ impl Default for Preferences {
             focus_window_position: None,
             capture_entry_mode: CaptureEntryMode::Attached,
             focus_window_size: FocusWindowSize::Compact,
+            show_plan_drag_handles: false,
         }
     }
 }
@@ -80,6 +82,7 @@ pub struct AppSettings {
     pub auto_collapse_focus_window: bool,
     pub capture_entry_mode: CaptureEntryMode,
     pub focus_window_size: FocusWindowSize,
+    pub show_plan_drag_handles: bool,
 }
 
 pub fn read(app: &AppHandle) -> Result<AppSettings, String> {
@@ -99,6 +102,7 @@ pub fn read(app: &AppHandle) -> Result<AppSettings, String> {
         auto_collapse_focus_window: preferences.auto_collapse_focus_window,
         capture_entry_mode: preferences.capture_entry_mode,
         focus_window_size: preferences.focus_window_size,
+        show_plan_drag_handles: preferences.show_plan_drag_handles,
     })
 }
 
@@ -201,6 +205,13 @@ pub fn set_focus_window_size(
 ) -> Result<AppSettings, String> {
     update_preferences(app, |preferences| {
         preferences.focus_window_size = size;
+        Ok(())
+    })
+}
+
+pub fn set_show_plan_drag_handles(app: &AppHandle, enabled: bool) -> Result<AppSettings, String> {
+    update_preferences(app, |preferences| {
+        preferences.show_plan_drag_handles = enabled;
         Ok(())
     })
 }
@@ -308,5 +319,6 @@ mod tests {
         assert!(preferences.focus_window_position.is_none());
         assert_eq!(preferences.capture_entry_mode, CaptureEntryMode::Attached);
         assert_eq!(preferences.focus_window_size, FocusWindowSize::Compact);
+        assert!(!preferences.show_plan_drag_handles);
     }
 }

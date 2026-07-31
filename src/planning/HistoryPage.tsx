@@ -10,7 +10,9 @@ export function HistoryPage() {
 
   const processedByDay = useMemo(() => {
     const groups = new Map<string, typeof processedCaptures>();
-    for (const capture of processedCaptures) {
+    for (const capture of processedCaptures.filter(
+      (item) => item.category !== "task",
+    )) {
       const timestamp = capture.processedAt ?? capture.updatedAt;
       const date = new Date(timestamp);
       const day = [

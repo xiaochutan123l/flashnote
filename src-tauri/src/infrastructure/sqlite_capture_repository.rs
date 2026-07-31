@@ -7,7 +7,7 @@ use rusqlite::{params, Connection, OptionalExtension, Row};
 
 use crate::{
     application::ports::CaptureRepository,
-    domain::capture::{Capture, CaptureFilter, CaptureStatus},
+    domain::capture::{Capture, CaptureCategory, CaptureFilter, CaptureStatus},
     error::{AppError, AppResult},
 };
 
@@ -28,6 +28,8 @@ impl SqliteCaptureRepository {
                  id            TEXT PRIMARY KEY,
                  content       TEXT NOT NULL,
                  status        TEXT NOT NULL CHECK(status IN ('inbox', 'processed')),
+                 category      TEXT NOT NULL DEFAULT 'unclassified'
+                               CHECK(category IN ('unclassified', 'idea', 'task')),
                  created_at    INTEGER NOT NULL,
                  updated_at    INTEGER NOT NULL,
                  processed_at  INTEGER,
@@ -54,10 +56,14 @@ impl SqliteCaptureRepository {
     fn map_capture(row: &Row<'_>) -> rusqlite::Result<Capture> {
         let status_value: String = row.get("status")?;
         let status = CaptureStatus::parse(&status_value).ok_or(rusqlite::Error::InvalidQuery)?;
+        let category_value: String = row.get("category")?;
+        let category =
+            CaptureCategory::parse(&category_value).ok_or(rusqlite::Error::InvalidQuery)?;
         Ok(Capture {
             id: row.get("id")?,
             content: row.get("content")?,
             status,
+            category,
             created_at: row.get("created_at")?,
             updated_at: row.get("updated_at")?,
             processed_at: row.get("processed_at")?,
@@ -69,12 +75,13 @@ impl CaptureRepository for SqliteCaptureRepository {
     fn insert(&self, capture: &Capture) -> AppResult<()> {
         self.connection()?.execute(
             "INSERT INTO captures
-             (id, content, status, created_at, updated_at, processed_at, deleted_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, NULL)",
+             (id, content, status, category, created_at, updated_at, processed_at, deleted_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, NULL)",
             params![
                 capture.id,
                 capture.content,
                 capture.status.as_str(),
+                capture.category.as_str(),
                 capture.created_at,
                 capture.updated_at,
                 capture.processed_at
@@ -85,26 +92,45 @@ impl CaptureRepository for SqliteCaptureRepository {
 
     fn list(&self, filter: CaptureFilter) -> AppResult<Vec<Capture>> {
         let connection = self.connection()?;
-        let (sql, status): (&str, Option<&str>) = match filter {
+        let (sql, value): (&str, Option<&str>) = match filter {
             CaptureFilter::All => (
-                "SELECT id, content, status, created_at, updated_at, processed_at
+                "SELECT id, content, status, category, created_at, updated_at, processed_at
                  FROM captures WHERE deleted_at IS NULL ORDER BY created_at DESC",
                 None,
             ),
             CaptureFilter::Inbox => (
-                "SELECT id, content, status, created_at, updated_at, processed_at
+                "SELECT id, content, status, category, created_at, updated_at, processed_at
                  FROM captures WHERE deleted_at IS NULL AND status = ?1 ORDER BY created_at DESC",
                 Some("inbox"),
             ),
             CaptureFilter::Processed => (
-                "SELECT id, content, status, created_at, updated_at, processed_at
+                "SELECT id, content, status, category, created_at, updated_at, processed_at
                  FROM captures WHERE deleted_at IS NULL AND status = ?1 ORDER BY created_at DESC",
+                Some("processed"),
+            ),
+            CaptureFilter::Unclassified => (
+                "SELECT id, content, status, category, created_at, updated_at, processed_at
+                 FROM captures
+                 WHERE deleted_at IS NULL AND status = 'inbox' AND category = ?1
+                 ORDER BY created_at DESC",
+                Some("unclassified"),
+            ),
+            CaptureFilter::Idea => (
+                "SELECT id, content, status, category, created_at, updated_at, processed_at
+                 FROM captures
+                 WHERE deleted_at IS NULL AND status = 'inbox' AND category = ?1
+                 ORDER BY created_at DESC",
+                Some("idea"),
+            ),
+            CaptureFilter::Archive => (
+                "SELECT id, content, status, category, created_at, updated_at, processed_at
+                 FROM captures WHERE deleted_at IS NULL AND status = ?1 ORDER BY processed_at DESC",
                 Some("processed"),
             ),
         };
         let mut statement = connection.prepare(sql)?;
-        let rows = match status {
-            Some(status) => statement.query_map([status], Self::map_capture)?,
+        let rows = match value {
+            Some(value) => statement.query_map([value], Self::map_capture)?,
             None => statement.query_map([], Self::map_capture)?,
         };
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
@@ -118,12 +144,26 @@ impl CaptureRepository for SqliteCaptureRepository {
             " AND deleted_at IS NULL"
         };
         let sql = format!(
-            "SELECT id, content, status, created_at, updated_at, processed_at
+            "SELECT id, content, status, category, created_at, updated_at, processed_at
              FROM captures WHERE id = ?1{deleted_clause}"
         );
         Ok(connection
             .query_row(&sql, [id], Self::map_capture)
             .optional()?)
+    }
+
+    fn update_category(
+        &self,
+        id: &str,
+        category: CaptureCategory,
+        updated_at: i64,
+    ) -> AppResult<()> {
+        self.connection()?.execute(
+            "UPDATE captures SET category = ?2, updated_at = ?3
+             WHERE id = ?1 AND deleted_at IS NULL",
+            params![id, category.as_str(), updated_at],
+        )?;
+        Ok(())
     }
 
     fn update_content(&self, id: &str, content: &str, updated_at: i64) -> AppResult<()> {

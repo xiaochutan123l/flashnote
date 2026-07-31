@@ -1,5 +1,6 @@
 import {
   type Capture,
+  type CaptureCategory,
   type CaptureFilter,
   type CaptureStatus,
   validateCaptureContent,
@@ -23,6 +24,10 @@ export class CaptureService {
 
   update(id: string, content: string): Promise<Capture> {
     return this.gateway.update(id, validateCaptureContent(content));
+  }
+
+  classify(id: string, category: CaptureCategory): Promise<Capture> {
+    return this.gateway.classify(id, category);
   }
 
   markProcessed(id: string): Promise<Capture> {
@@ -49,4 +54,3 @@ export class CaptureService {
     return this.gateway.setStatus(id, status);
   }
 }
-

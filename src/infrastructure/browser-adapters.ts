@@ -1,4 +1,10 @@
-import type { Capture, CaptureFilter, CaptureStatus } from "../domain/capture";
+import type {
+  Capture,
+  CaptureCategory,
+  CaptureFilter,
+  CaptureStatus,
+} from "../domain/capture";
+import type { Task, TaskFilter } from "../domain/task";
 import type {
   DailyNote,
   DailyRecord,
@@ -15,6 +21,7 @@ import type {
   FocusWindowSize,
   MainView,
   PlanningGateway,
+  TaskGateway,
 } from "../application/ports";
 
 const STORAGE_KEY = "flashnote.browser.captures";
@@ -22,9 +29,11 @@ const SETTINGS_STORAGE_KEY = "flashnote.browser.settings";
 const PLANS_STORAGE_KEY = "flashnote.browser.plans";
 const FOCUS_STORAGE_KEY = "flashnote.browser.focus";
 const NOTES_STORAGE_KEY = "flashnote.browser.daily-notes";
+const TASKS_STORAGE_KEY = "flashnote.browser.tasks";
 const CHANGE_EVENT = "flashnote:captures-changed";
 const PLANNING_CHANGE_EVENT = "flashnote:planning-changed";
 const SETTINGS_CHANGE_EVENT = "flashnote:settings-changed";
+const TASKS_CHANGE_EVENT = "flashnote:tasks-changed";
 
 const defaultSettings: AppSettings = {
   launchAtLogin: false,
@@ -38,6 +47,7 @@ const defaultSettings: AppSettings = {
   autoCollapseFocusWindow: true,
   captureEntryMode: "attached",
   focusWindowSize: "compact",
+  showPlanDragHandles: false,
 };
 
 function readSettings(): AppSettings {
@@ -60,7 +70,10 @@ function readCaptures(): Capture[] {
   const raw = localStorage.getItem(STORAGE_KEY);
   if (!raw) return [];
   try {
-    return JSON.parse(raw) as Capture[];
+    return (JSON.parse(raw) as Capture[]).map((capture) => ({
+      ...capture,
+      category: capture.category ?? "unclassified",
+    }));
   } catch {
     return [];
   }
@@ -97,6 +110,7 @@ export class BrowserCaptureGateway implements CaptureGateway {
       id: crypto.randomUUID(),
       content,
       status: "inbox",
+      category: "unclassified",
       createdAt: now,
       updatedAt: now,
       processedAt: null,
@@ -107,7 +121,14 @@ export class BrowserCaptureGateway implements CaptureGateway {
 
   async list(filter: CaptureFilter): Promise<Capture[]> {
     return readCaptures()
-      .filter((capture) => filter === "all" || capture.status === filter)
+      .filter((capture) => {
+        if (filter === "all") return true;
+        if (filter === "inbox" || filter === "processed") {
+          return capture.status === filter;
+        }
+        if (filter === "archive") return capture.status === "processed";
+        return capture.status === "inbox" && capture.category === filter;
+      })
       .sort((a, b) => b.createdAt - a.createdAt);
   }
 
@@ -125,6 +146,16 @@ export class BrowserCaptureGateway implements CaptureGateway {
       status,
       updatedAt: Date.now(),
       processedAt: status === "processed" ? Date.now() : null,
+    }));
+  }
+
+  async classify(id: string, category: CaptureCategory): Promise<Capture> {
+    return this.change(id, (capture) => ({
+      ...capture,
+      category,
+      status: category === "task" ? "processed" : "inbox",
+      processedAt: category === "task" ? Date.now() : null,
+      updatedAt: Date.now(),
     }));
   }
 
@@ -153,6 +184,143 @@ export class BrowserCaptureGateway implements CaptureGateway {
     });
     if (!changed) throw new Error("记录不存在");
     writeCaptures(captures);
+    return changed;
+  }
+}
+
+function readTasks(): Task[] {
+  return readJson<Task[]>(TASKS_STORAGE_KEY, []);
+}
+
+function writeTasks(tasks: Task[]): void {
+  localStorage.setItem(TASKS_STORAGE_KEY, JSON.stringify(tasks));
+  window.dispatchEvent(new Event(TASKS_CHANGE_EVENT));
+  window.dispatchEvent(new Event(PLANNING_CHANGE_EVENT));
+}
+
+export class BrowserTaskGateway implements TaskGateway {
+  async create(title: string): Promise<Task> {
+    const now = Date.now();
+    const task: Task = {
+      id: crypto.randomUUID(),
+      title,
+      sourceCaptureId: null,
+      position: now,
+      createdAt: now,
+      updatedAt: now,
+      completedAt: null,
+    };
+    writeTasks([...readTasks(), task]);
+    return task;
+  }
+
+  async createFromCapture(captureId: string): Promise<Task> {
+    const capture = readCaptures().find((item) => item.id === captureId);
+    if (!capture) throw new Error("记录不存在");
+    const now = Date.now();
+    const task: Task = {
+      id: crypto.randomUUID(),
+      title: capture.content,
+      sourceCaptureId: capture.id,
+      position: now,
+      createdAt: now,
+      updatedAt: now,
+      completedAt: null,
+    };
+    writeTasks([...readTasks(), task]);
+    await new BrowserCaptureGateway().classify(captureId, "task");
+    return task;
+  }
+
+  async list(filter: TaskFilter): Promise<Task[]> {
+    return readTasks()
+      .filter((task) => {
+        if (filter === "all") return true;
+        return filter === "completed"
+          ? Boolean(task.completedAt)
+          : !task.completedAt;
+      })
+      .sort((left, right) => left.position - right.position);
+  }
+
+  async update(id: string, title: string): Promise<Task> {
+    const now = Date.now();
+    const task = this.change(id, (current) => ({
+      ...current,
+      title,
+      updatedAt: now,
+    }));
+    const today = new Date();
+    const day = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
+    writePlanning(
+      FOCUS_STORAGE_KEY,
+      readJson<FocusItem[]>(FOCUS_STORAGE_KEY, []).map((focus) =>
+        focus.day === day && focus.taskId === id
+          ? { ...focus, title, updatedAt: now }
+          : focus,
+      ),
+    );
+    return task;
+  }
+
+  async setCompleted(id: string, completed: boolean): Promise<Task> {
+    const now = Date.now();
+    const task = this.change(id, (current) => ({
+      ...current,
+      completedAt: completed ? now : null,
+      updatedAt: now,
+    }));
+    const today = new Date();
+    const day = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
+    writePlanning(
+      FOCUS_STORAGE_KEY,
+      readJson<FocusItem[]>(FOCUS_STORAGE_KEY, []).map((focus) =>
+        focus.day === day && focus.taskId === id
+          ? {
+              ...focus,
+              completedAt: completed ? now : null,
+              isCurrent: completed ? false : focus.isCurrent,
+              updatedAt: now,
+            }
+          : focus,
+      ),
+    );
+    return task;
+  }
+
+  async delete(id: string): Promise<void> {
+    writeTasks(readTasks().filter((task) => task.id !== id));
+  }
+
+  async restore(): Promise<Task> {
+    throw new Error("浏览器预览不支持跨刷新撤销");
+  }
+
+  async undoConversion(id: string): Promise<void> {
+    const task = readTasks().find((item) => item.id === id);
+    if (!task) throw new Error("记录不存在");
+    writeTasks(readTasks().filter((item) => item.id !== id));
+    if (task.sourceCaptureId) {
+      const gateway = new BrowserCaptureGateway();
+      await gateway.classify(task.sourceCaptureId, "unclassified");
+      await gateway.setStatus(task.sourceCaptureId, "inbox");
+    }
+  }
+
+  async subscribe(listener: () => void): Promise<() => void> {
+    window.addEventListener(TASKS_CHANGE_EVENT, listener);
+    return () => window.removeEventListener(TASKS_CHANGE_EVENT, listener);
+  }
+
+  private change(id: string, mutate: (task: Task) => Task): Task {
+    let changed: Task | undefined;
+    const tasks = readTasks().map((task) => {
+      if (task.id !== id) return task;
+      changed = mutate(task);
+      return changed;
+    });
+    if (!changed) throw new Error("记录不存在");
+    writeTasks(tasks);
     return changed;
   }
 }
@@ -225,6 +393,51 @@ export class BrowserPlanningGateway implements PlanningGateway {
     );
   }
 
+  async movePlanItem(
+    id: string,
+    parentId: string | null,
+    position: number,
+  ): Promise<PlanItem> {
+    const plans = this.plans();
+    const moved = plans.find((item) => item.id === id);
+    if (!moved) throw new Error("记录不存在");
+    if (parentId === id || isDescendant(plans, parentId, id)) {
+      throw new Error("不能把计划移动到自己的子项目中");
+    }
+    const oldParentId = moved.parentId;
+    const target = plans
+      .filter((item) => item.parentId === parentId && item.id !== id)
+      .sort((left, right) => left.position - right.position);
+    target.splice(Math.min(Math.max(position, 0), target.length), 0, {
+      ...moved,
+      parentId,
+    });
+    const positions = new Map(target.map((item, index) => [item.id, index * 1024]));
+    const next = plans.map((item) => {
+      if (item.id === id) {
+        return {
+          ...item,
+          parentId,
+          position: positions.get(id) ?? 0,
+          updatedAt: Date.now(),
+        };
+      }
+      if (item.parentId === parentId && positions.has(item.id)) {
+        return { ...item, position: positions.get(item.id)! };
+      }
+      if (oldParentId !== parentId && item.parentId === oldParentId) {
+        const siblings = plans
+          .filter((candidate) => candidate.parentId === oldParentId && candidate.id !== id)
+          .sort((left, right) => left.position - right.position);
+        const index = siblings.findIndex((candidate) => candidate.id === item.id);
+        return { ...item, position: index * 1024 };
+      }
+      return item;
+    });
+    writePlanning(PLANS_STORAGE_KEY, next);
+    return next.find((item) => item.id === id)!;
+  }
+
   async addPlanItemToDay(planItemId: string, day: string): Promise<FocusItem> {
     const plan = this.plans().find((item) => item.id === planItemId);
     if (!plan) throw new Error("记录不存在");
@@ -237,12 +450,37 @@ export class BrowserPlanningGateway implements PlanningGateway {
       id: crypto.randomUUID(),
       day,
       planItemId,
+      taskId: null,
       title: plan.title,
       position: now,
       isCurrent: false,
       createdAt: now,
       updatedAt: now,
       completedAt: null,
+    };
+    writePlanning(FOCUS_STORAGE_KEY, [...focusItems, item]);
+    return item;
+  }
+
+  async addTaskToDay(taskId: string, day: string): Promise<FocusItem> {
+    const task = readTasks().find((item) => item.id === taskId);
+    if (!task) throw new Error("记录不存在");
+    const focusItems = this.focusItems();
+    if (focusItems.some((item) => item.day === day && item.taskId === taskId)) {
+      throw new Error("这个 Todo 已经加入当天专注");
+    }
+    const now = Date.now();
+    const item: FocusItem = {
+      id: crypto.randomUUID(),
+      day,
+      planItemId: null,
+      taskId,
+      title: task.title,
+      position: now,
+      isCurrent: false,
+      createdAt: now,
+      updatedAt: now,
+      completedAt: task.completedAt,
     };
     writePlanning(FOCUS_STORAGE_KEY, [...focusItems, item]);
     return item;
@@ -275,12 +513,16 @@ export class BrowserPlanningGateway implements PlanningGateway {
   }
 
   async setFocusItemCompleted(id: string, completed: boolean): Promise<FocusItem> {
-    return this.changeFocus(id, (item) => ({
+    const item = this.changeFocus(id, (item) => ({
       ...item,
       completedAt: completed ? Date.now() : null,
       isCurrent: completed ? false : item.isCurrent,
       updatedAt: Date.now(),
     }));
+    if (item.taskId) {
+      await new BrowserTaskGateway().setCompleted(item.taskId, completed);
+    }
+    return item;
   }
 
   async removeFocusItem(id: string): Promise<void> {
@@ -334,7 +576,11 @@ export class BrowserPlanningGateway implements PlanningGateway {
   }
 
   private focusItems(): FocusItem[] {
-    return readJson<FocusItem[]>(FOCUS_STORAGE_KEY, []);
+    return readJson<FocusItem[]>(FOCUS_STORAGE_KEY, []).map((item) => ({
+      ...item,
+      planItemId: item.planItemId ?? null,
+      taskId: item.taskId ?? null,
+    }));
   }
 
   private notes(): DailyNote[] {
@@ -476,6 +722,13 @@ export class BrowserDesktopGateway implements DesktopGateway {
     });
   }
 
+  async setShowPlanDragHandles(enabled: boolean): Promise<AppSettings> {
+    return writeSettings({
+      ...readSettings(),
+      showPlanDragHandles: enabled,
+    });
+  }
+
   async subscribeCaptureBarActivation(): Promise<() => void> {
     return () => undefined;
   }
@@ -492,4 +745,17 @@ export class BrowserDesktopGateway implements DesktopGateway {
     window.addEventListener(SETTINGS_CHANGE_EVENT, listener);
     return () => window.removeEventListener(SETTINGS_CHANGE_EVENT, listener);
   }
+}
+
+function isDescendant(
+  plans: PlanItem[],
+  candidateId: string | null,
+  ancestorId: string,
+): boolean {
+  let current = candidateId;
+  while (current) {
+    if (current === ancestorId) return true;
+    current = plans.find((item) => item.id === current)?.parentId ?? null;
+  }
+  return false;
 }

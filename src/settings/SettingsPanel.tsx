@@ -179,6 +179,25 @@ export function SettingsPanel({ onClose }: { onClose(): void }) {
         </div>
         <div className="settings-row">
           <div>
+            <strong>显示计划拖动柄</strong>
+            <p>开启后显示六点手柄，可拖动调整同级计划顺序；默认关闭以避免误操作。</p>
+          </div>
+          <button
+            className={`switch ${settings?.showPlanDragHandles ? "is-on" : ""}`}
+            role="switch"
+            aria-checked={settings?.showPlanDragHandles ?? false}
+            disabled={!settings}
+            onClick={() =>
+              void updateSettings(() =>
+                desktop.setShowPlanDragHandles(!settings!.showPlanDragHandles),
+              )
+            }
+          >
+            <span />
+          </button>
+        </div>
+        <div className="settings-row">
+          <div>
             <strong>灵感输入条始终置顶</strong>
             <p>无论采用哪种入口，都保持在其他窗口上方。</p>
           </div>

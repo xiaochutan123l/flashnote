@@ -2,7 +2,7 @@
 
 ## 1. 架构目标
 
-Flashnote 采用本地优先的分层架构。2.0 在不改变快速记录流程的前提下，增加长期计划、今日专注、每日随笔和历史归档。
+Flashnote 采用本地优先的分层架构。2.1 在不改变快速记录流程的前提下，增加待整理分流、独立 Todo 领域、Todo 与今日专注联动，以及计划树移动。
 
 核心约束：
 
@@ -10,7 +10,7 @@ Flashnote 采用本地优先的分层架构。2.0 在不改变快速记录流程
 2. UI 不直接执行 SQL，也不直接操作插件权限。
 3. Tauri 命令只做协议转换、调用应用服务和广播变更事件。
 4. 平台差异集中在 `platform` 模块，不散落在业务代码中。
-5. `capture` 永远代表原始想法，`plan` 与 `focus` 独立建模，避免让快速记录流程承载计划层级或日期。
+5. `capture` 永远代表原始输入，`task`、`plan` 与 `focus` 独立建模，避免让快速记录流程承载任务状态、计划层级或日期。
 6. 每日历史来自现有数据的按日读取，不维护容易失真的冗余“日报”副本。
 
 ## 2. 依赖方向
@@ -22,7 +22,7 @@ Presentation (React windows)
 Application (use cases + ports)
         │
         ▼
-Domain (Capture + Planning models and rules)
+Domain (Capture + Task + Planning models and rules)
 
 Infrastructure ──implements──> Application ports
 Platform       ──called by───> Tauri command boundary
@@ -34,12 +34,13 @@ Platform       ──called by───> Tauri command boundary
 
 ### `src/domain`
 
-跨界面共享的 Capture、PlanItem、FocusItem、DailyNote 与 DailyRecord 类型及输入规则。这里不包含组件状态。
+跨界面共享的 Capture、Task、PlanItem、FocusItem、DailyNote 与 DailyRecord 类型及输入规则。这里不包含组件状态。
 
 ### `src/application`
 
-- `ports.ts`：定义捕捉、计划存储与桌面操作接口。
+- `ports.ts`：定义捕捉、Todo、计划存储与桌面操作接口。
 - `capture-service.ts`：表达创建、编辑、处理、恢复等用例。
+- `task-service.ts`：表达 Todo 新建、由捕捉转换、完成、删除和撤销转换等用例。
 - `planning-service.ts`：表达计划拆分、选入今日、切换当前事项、完成和每日随笔等用例。
 - `container.ts`：选择 Tauri 或浏览器适配器。
 - `services-context.tsx`：把构造好的用例注入 React。
@@ -72,16 +73,16 @@ pointer outside AND focus outside AND auto collapse enabled
 
 ### `src/inbox`
 
-稍后看窗口负责读取和处理已捕捉内容。`useCaptures` 订阅 `captures://changed`，因此悬浮条保存后列表可立即刷新。
+列表窗口负责读取并分流已捕捉内容。新捕捉默认属于 `unclassified`，界面按待整理、Todo、灵感和归档分区。`useCaptures` 与 `useTasks` 分别订阅 `captures://changed` 和 `tasks://changed`，因此悬浮条保存、分类或 Todo 状态变化后会立即刷新。
 
 ### `src/planning`
 
-- `PlansPage`：长期计划树的增删改、子事项拆分、层级折叠、多行详情和选入今日。树的展开状态属于界面偏好，详情正文属于领域数据；“全部折叠”同时清除展开状态和详情编辑器状态。
-- `TodayFocusPage`：当天清单、唯一当前事项、右键完成、计划选择器和每日随笔。
+- `PlansPage`：长期计划树的增删改、子事项拆分、层级折叠、多行详情、整棵子树移动和选入今日。树的展开状态属于界面偏好，详情正文属于领域数据；“全部折叠”同时清除展开状态和详情编辑器状态。拖动只处理同级排序，跨层级移动使用明确的目标选择器。
+- `TodayFocusPage`：当天清单、唯一当前事项、右键完成、Todo/计划选择器和每日随笔。
 - `HistoryPage`：按本地日期读取专注完成情况、随笔和已处理灵感。
 - `use-planning.ts`：统一订阅 `planning://changed`，隔离页面与 IPC 刷新细节。
 
-今日清单保存计划标题快照。之后重命名或删除长期计划不会改写过去每天的记录。
+今日清单保存来源引用与标题快照。之后重命名或删除长期计划不会改写过去每天的记录；当天的 Todo 改名和完成会同步到当天清单，但不会改写历史日期。
 
 ### `src/focus-window`
 
@@ -93,7 +94,7 @@ pointer outside AND focus outside AND auto collapse enabled
 
 ### `src/settings`
 
-只承载桌面偏好。当前包含登录启动、灵感入口模式、今日专注尺寸、两个浮窗的常驻开关、自动折叠、共享折叠延迟、置顶和各自的位置记忆。设置通过 `settings://changed` 广播，已挂载但隐藏的窗口不需要重新创建就能应用最新策略。
+只承载桌面偏好。当前包含登录启动、灵感入口模式、今日专注尺寸、两个浮窗的常驻开关、自动折叠、共享折叠延迟、置顶、位置记忆和计划拖动柄开关。设置通过 `settings://changed` 广播，已挂载但隐藏的窗口不需要重新创建就能应用最新策略。拖动柄默认关闭。
 
 ## 4. Rust 模块
 
@@ -105,6 +106,10 @@ pointer outside AND focus outside AND auto collapse enabled
 
 用例协调器。负责生成 ID/时间、验证输入、执行状态迁移，并通过 `CaptureRepository` 端口持久化。
 
+### `domain/task.rs` / `application/task_service.rs`
+
+Todo 是独立领域实体，不借用灵感的处理状态。应用服务负责直接新建、从捕捉原子转换、编辑、完成、删除与撤销转换；标题和完成状态与当天的 Todo 来源专注项保持一致。
+
 ### `domain/planning.rs`
 
 计划、今日事项、每日随笔和历史记录的领域实体，以及标题、日期、随笔的规范化规则。
@@ -115,7 +120,11 @@ pointer outside AND focus outside AND auto collapse enabled
 
 ### `application/ports.rs`
 
-存储抽象。`CaptureRepository` 与 `PlanningRepository` 分开定义，使灵感箱与计划模块可以独立演进。
+存储抽象。`CaptureRepository`、`TaskRepository` 与 `PlanningRepository` 分开定义，使捕捉、Todo 和计划模块可以独立演进。
+
+### `infrastructure/sqlite_database.rs`
+
+数据库唯一初始化入口。仓储打开前先读取 `schema_migrations` 并按版本增量升级；旧数据库首次升级到 2.1 前使用 SQLite 一致性快照生成 `flashnote.sqlite3.backup-before-v2.1.0`。
 
 ### `infrastructure/sqlite_capture_repository.rs`
 
@@ -123,7 +132,11 @@ SQLite 适配器。启用 WAL、忙等待和索引，使用软删除支持撤销
 
 ### `infrastructure/sqlite_planning_repository.rs`
 
-计划模块的 SQLite 适配器。负责计划树、今日清单、唯一当前事项事务和历史查询。它与捕捉仓储共享同一个数据库文件，但互不直接调用。
+计划模块的 SQLite 适配器。负责计划树、同级重排、整棵子树换父级、循环关系校验、今日清单、唯一当前事项事务和历史查询。
+
+### `infrastructure/sqlite_task_repository.rs`
+
+Todo 的 SQLite 适配器。从捕捉转换、撤销转换、完成并同步当天专注等跨表操作都在单个事务中完成。
 
 ### `commands.rs`
 
@@ -149,7 +162,7 @@ global shortcut
   -> CaptureRepository.insert
   -> SQLite transaction
   -> emit captures://changed
-  -> inbox refresh
+  -> 待整理列表 refresh
   -> 非常驻模式：短暂确认后隐藏
   -> 常驻模式：保持当前指针/焦点驱动的展示状态
 
@@ -187,6 +200,17 @@ daily note input stops briefly
   -> history reads focus items + note + processed captures
 ```
 
+Todo 加入今日使用同一条专注链路：
+
+```text
+待整理 capture
+  -> TaskService.convertFromCapture
+  -> one transaction: insert task + mark capture category=task
+  -> Todo list
+  -> add task to today
+  -> day_focus_items stores task id + title snapshot
+```
+
 ## 7. 数据模型
 
 `captures` 只保存捕捉本身：
@@ -194,9 +218,18 @@ daily note input stops briefly
 - `id`：UUID
 - `content`：规范化后的一句话，最多 500 字符
 - `status`：`inbox` 或 `processed`
+- `category`：`unclassified`、`idea` 或 `task`
 - `created_at` / `updated_at`
 - `processed_at`
 - `deleted_at`：软删除时间，用于撤销
+
+`tasks` 保存可执行 Todo：
+
+- `id` / `title`
+- `source_capture_id`：可选且唯一，用于保留由哪条捕捉转换而来
+- `position`
+- `completed_at` / `deleted_at`
+- `created_at` / `updated_at`
 
 `plan_items` 保存长期计划树：
 
@@ -210,13 +243,25 @@ daily note input stops briefly
 `day_focus_items` 保存某天真正要推进的少量事项：
 
 - `id` / `day`
-- `plan_item_id`：可选来源引用
+- `plan_item_id` / `task_id`：二选一的来源引用
 - `title_snapshot`：保留当天和历史展示
 - `is_current`：同一天最多一个
 - `is_completed` / `completed_at`
 - `sort_order`
 
 `daily_notes` 以 `day` 为主键保存当天随笔。历史页面不额外写表，而是按日期组合上述数据和 `captures.processed_at`。
+
+### 版本化迁移
+
+`schema_migrations` 记录已应用版本，当前 schema 版本为 4。2.0 数据升级时：
+
+1. 先生成一次一致性数据库备份。
+2. 为旧捕捉补充 `category='unclassified'`。
+3. 创建独立 `tasks` 表。
+4. 重建 `day_focus_items`，保留旧计划来源并增加 Todo 来源。
+5. 记录迁移版本；之后启动不会重复迁移或重复备份。
+
+迁移测试使用真实的 2.0 表结构验证旧捕捉、计划和今日专注均保留。
 
 ## 8. 扩展策略
 
@@ -230,7 +275,7 @@ daily note input stops briefly
 
 ### 更完整的任务能力
 
-如果未来需要截止时间、提醒或重复规则，应建立独立 `task` 领域，而不是继续给 `plan_items` 添加大量可空字段。
+截止时间、提醒或重复规则继续扩展独立 `task` 领域，不给 `plan_items` 添加不相关的可空字段。
 
 ### 原生窗口增强
 
@@ -240,7 +285,7 @@ daily note input stops briefly
 
 - 领域测试：输入规范化和不变量。
 - 应用测试：通过假端口验证用例编排。
-- 存储测试：内存 SQLite 验证完整生命周期。
+- 存储测试：临时 SQLite 验证完整生命周期、事务原子性、计划循环防护和旧数据库增量迁移。
 - UI 测试：可在浏览器适配器或 mock service 下运行。
 - 打包测试：CI 分别在 macOS 与 Windows 原生 runner 上构建。
 

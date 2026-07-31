@@ -1,20 +1,31 @@
 import { FormEvent, useState } from "react";
 import type { Capture } from "../domain/capture";
-import { CheckIcon, EditIcon, SparkIcon, TrashIcon } from "../shared/icons";
+import {
+  CheckIcon,
+  EditIcon,
+  SparkIcon,
+  TodayIcon,
+  TrashIcon,
+} from "../shared/icons";
 
 interface CaptureRowProps {
   capture: Capture;
+  mode: "unclassified" | "idea" | "archive";
   onUpdate(id: string, content: string): Promise<void>;
-  onToggle(capture: Capture): Promise<void>;
+  onConvertToTask?(capture: Capture): Promise<void>;
+  onSaveAsIdea?(capture: Capture): Promise<void>;
+  onArchive?(capture: Capture): Promise<void>;
+  onRestore?(capture: Capture): Promise<void>;
   onDelete(capture: Capture): Promise<void>;
 }
 
 function formatTime(timestamp: number): string {
   const date = new Date(timestamp);
   const today = new Date();
-  const sameDay = date.toDateString() === today.toDateString();
   return new Intl.DateTimeFormat("zh-CN", {
-    ...(sameDay ? {} : { month: "numeric", day: "numeric" }),
+    ...(date.toDateString() === today.toDateString()
+      ? {}
+      : { month: "numeric", day: "numeric" }),
     hour: "2-digit",
     minute: "2-digit",
     hour12: false,
@@ -23,8 +34,12 @@ function formatTime(timestamp: number): string {
 
 export function CaptureRow({
   capture,
+  mode,
   onUpdate,
-  onToggle,
+  onConvertToTask,
+  onSaveAsIdea,
+  onArchive,
+  onRestore,
   onDelete,
 }: CaptureRowProps) {
   const [editing, setEditing] = useState(false);
@@ -37,7 +52,7 @@ export function CaptureRow({
   }
 
   return (
-    <article className={`capture-row ${capture.status === "processed" ? "is-processed" : ""}`}>
+    <article className={`capture-row capture-row--${mode}`}>
       <span className="capture-row__icon" aria-hidden="true">
         <SparkIcon />
       </span>
@@ -62,11 +77,40 @@ export function CaptureRow({
         ) : (
           <p onDoubleClick={() => setEditing(true)}>{capture.content}</p>
         )}
-        <time dateTime={new Date(capture.createdAt).toISOString()}>
-          {formatTime(capture.createdAt)}
-        </time>
+        <div className="capture-row__meta">
+          <time dateTime={new Date(capture.createdAt).toISOString()}>
+            {formatTime(capture.createdAt)}
+          </time>
+          {mode === "idea" ? <span className="capture-kind is-idea">灵感</span> : null}
+        </div>
       </div>
       <div className="capture-row__actions">
+        {mode === "unclassified" ? (
+          <>
+            <button
+              className="triage-button is-task"
+              onClick={() => void onConvertToTask?.(capture)}
+            >
+              <TodayIcon /> 转为 Todo
+            </button>
+            <button
+              className="triage-button"
+              onClick={() => void onSaveAsIdea?.(capture)}
+            >
+              <SparkIcon /> 存为灵感
+            </button>
+          </>
+        ) : null}
+        {mode === "idea" ? (
+          <button className="text-button" onClick={() => void onArchive?.(capture)}>
+            <CheckIcon /> 归档
+          </button>
+        ) : null}
+        {mode === "archive" ? (
+          <button className="text-button" onClick={() => void onRestore?.(capture)}>
+            恢复
+          </button>
+        ) : null}
         <button
           className="icon-button"
           onClick={() => setEditing(true)}
@@ -74,14 +118,6 @@ export function CaptureRow({
           title="编辑"
         >
           <EditIcon />
-        </button>
-        <button
-          className="text-button"
-          onClick={() => void onToggle(capture)}
-          title={capture.status === "inbox" ? "标记为已处理" : "移回未处理"}
-        >
-          <CheckIcon />
-          {capture.status === "inbox" ? "处理" : "恢复"}
         </button>
         <button
           className="icon-button icon-button--danger"
@@ -95,4 +131,3 @@ export function CaptureRow({
     </article>
   );
 }
-

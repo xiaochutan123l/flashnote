@@ -12,13 +12,20 @@ export interface PlanItem {
 export interface FocusItem {
   id: string;
   day: string;
-  planItemId: string;
+  planItemId: string | null;
+  taskId: string | null;
   title: string;
   position: number;
   isCurrent: boolean;
   createdAt: number;
   updatedAt: number;
   completedAt: number | null;
+}
+
+export type FocusSourceKind = "plan" | "task";
+
+export function focusSourceKind(item: FocusItem): FocusSourceKind {
+  return item.taskId ? "task" : "plan";
 }
 
 export interface DailyNote {

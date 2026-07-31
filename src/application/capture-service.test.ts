@@ -8,6 +8,7 @@ function gateway(): CaptureGateway {
     id: "capture-1",
     content: "稍后看看",
     status: "inbox",
+    category: "unclassified",
     createdAt: 1,
     updatedAt: 1,
     processedAt: null,
@@ -16,6 +17,7 @@ function gateway(): CaptureGateway {
     create: vi.fn(async (content) => ({ ...capture, content })),
     list: vi.fn(async () => [capture]),
     update: vi.fn(async (_id, content) => ({ ...capture, content })),
+    classify: vi.fn(async (_id, category) => ({ ...capture, category })),
     setStatus: vi.fn(async (_id, status) => ({ ...capture, status })),
     delete: vi.fn(async () => undefined),
     restore: vi.fn(async () => capture),
@@ -40,4 +42,3 @@ describe("CaptureService", () => {
     expect(adapter.setStatus).toHaveBeenNthCalledWith(2, "capture-1", "inbox");
   });
 });
-

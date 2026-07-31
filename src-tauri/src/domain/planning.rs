@@ -23,7 +23,8 @@ pub struct PlanItem {
 pub struct FocusItem {
     pub id: String,
     pub day: String,
-    pub plan_item_id: String,
+    pub plan_item_id: Option<String>,
+    pub task_id: Option<String>,
     pub title: String,
     pub position: i64,
     pub is_current: bool,

@@ -9,6 +9,33 @@ pub enum CaptureStatus {
     Processed,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CaptureCategory {
+    Unclassified,
+    Idea,
+    Task,
+}
+
+impl CaptureCategory {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Unclassified => "unclassified",
+            Self::Idea => "idea",
+            Self::Task => "task",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "unclassified" => Some(Self::Unclassified),
+            "idea" => Some(Self::Idea),
+            "task" => Some(Self::Task),
+            _ => None,
+        }
+    }
+}
+
 impl CaptureStatus {
     pub fn as_str(self) -> &'static str {
         match self {
@@ -32,6 +59,9 @@ pub enum CaptureFilter {
     All,
     Inbox,
     Processed,
+    Unclassified,
+    Idea,
+    Archive,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -40,6 +70,7 @@ pub struct Capture {
     pub id: String,
     pub content: String,
     pub status: CaptureStatus,
+    pub category: CaptureCategory,
     pub created_at: i64,
     pub updated_at: i64,
     pub processed_at: Option<i64>,

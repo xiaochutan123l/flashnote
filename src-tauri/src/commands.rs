@@ -2,8 +2,9 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, State};
 
 use crate::{
-    domain::capture::{Capture, CaptureFilter, CaptureStatus},
+    domain::capture::{Capture, CaptureCategory, CaptureFilter, CaptureStatus},
     domain::planning::{DailyNote, DailyRecord, FocusItem, PlanItem},
+    domain::task::{Task, TaskFilter},
     platform::{settings, windows},
     AppState,
 };
@@ -27,6 +28,10 @@ fn changed(app: &AppHandle, id: &str, operation: &'static str) {
 
 fn planning_changed(app: &AppHandle) {
     let _ = app.emit("planning://changed", ());
+}
+
+fn tasks_changed(app: &AppHandle) {
+    let _ = app.emit("tasks://changed", ());
 }
 
 fn settings_changed(app: &AppHandle) {
@@ -74,6 +79,21 @@ pub fn update_capture(
 }
 
 #[tauri::command]
+pub fn classify_capture(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+    category: CaptureCategory,
+) -> Result<Capture, String> {
+    let capture = state
+        .captures
+        .classify(&id, category)
+        .map_err(|error| error.to_string())?;
+    changed(&app, &id, "classified");
+    Ok(capture)
+}
+
+#[tauri::command]
 pub fn set_capture_status(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -114,6 +134,117 @@ pub fn restore_capture(
         .map_err(|error| error.to_string())?;
     changed(&app, &id, "restored");
     Ok(capture)
+}
+
+#[tauri::command]
+pub fn create_task(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    title: String,
+) -> Result<Task, String> {
+    let task = state
+        .tasks
+        .create(&title)
+        .map_err(|error| error.to_string())?;
+    tasks_changed(&app);
+    Ok(task)
+}
+
+#[tauri::command]
+pub fn create_task_from_capture(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    capture_id: String,
+) -> Result<Task, String> {
+    let task = state
+        .tasks
+        .create_from_capture(&capture_id)
+        .map_err(|error| error.to_string())?;
+    changed(&app, &capture_id, "converted_to_task");
+    tasks_changed(&app);
+    Ok(task)
+}
+
+#[tauri::command]
+pub fn list_tasks(state: State<'_, AppState>, filter: TaskFilter) -> Result<Vec<Task>, String> {
+    state.tasks.list(filter).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub fn update_task(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+    title: String,
+) -> Result<Task, String> {
+    let task = state
+        .tasks
+        .update(&id, &title)
+        .map_err(|error| error.to_string())?;
+    tasks_changed(&app);
+    planning_changed(&app);
+    Ok(task)
+}
+
+#[tauri::command]
+pub fn set_task_completed(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+    completed: bool,
+) -> Result<Task, String> {
+    let task = state
+        .tasks
+        .set_completed(&id, completed)
+        .map_err(|error| error.to_string())?;
+    tasks_changed(&app);
+    planning_changed(&app);
+    Ok(task)
+}
+
+#[tauri::command]
+pub fn delete_task(app: AppHandle, state: State<'_, AppState>, id: String) -> Result<(), String> {
+    state.tasks.delete(&id).map_err(|error| error.to_string())?;
+    tasks_changed(&app);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn restore_task(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<Task, String> {
+    let task = state
+        .tasks
+        .restore(&id)
+        .map_err(|error| error.to_string())?;
+    tasks_changed(&app);
+    Ok(task)
+}
+
+#[tauri::command]
+pub fn undo_task_conversion(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<(), String> {
+    let capture_id = state
+        .tasks
+        .list(TaskFilter::All)
+        .map_err(|error| error.to_string())?
+        .into_iter()
+        .find(|task| task.id == id)
+        .and_then(|task| task.source_capture_id);
+    state
+        .tasks
+        .undo_conversion(&id)
+        .map_err(|error| error.to_string())?;
+    if let Some(capture_id) = capture_id {
+        changed(&app, &capture_id, "task_conversion_undone");
+    }
+    tasks_changed(&app);
+    Ok(())
 }
 
 #[tauri::command]
@@ -199,6 +330,22 @@ pub fn delete_plan_item(
 }
 
 #[tauri::command]
+pub fn move_plan_item(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+    parent_id: Option<String>,
+    position: i64,
+) -> Result<PlanItem, String> {
+    let item = state
+        .planning
+        .move_plan_item(&id, parent_id.as_deref(), position)
+        .map_err(|error| error.to_string())?;
+    planning_changed(&app);
+    Ok(item)
+}
+
+#[tauri::command]
 pub fn add_plan_item_to_day(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -208,6 +355,21 @@ pub fn add_plan_item_to_day(
     let item = state
         .planning
         .add_plan_to_day(&plan_item_id, &day)
+        .map_err(|error| error.to_string())?;
+    planning_changed(&app);
+    Ok(item)
+}
+
+#[tauri::command]
+pub fn add_task_to_day(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    task_id: String,
+    day: String,
+) -> Result<FocusItem, String> {
+    let item = state
+        .planning
+        .add_task_to_day(&task_id, &day)
         .map_err(|error| error.to_string())?;
     planning_changed(&app);
     Ok(item)
@@ -468,6 +630,16 @@ pub fn set_focus_window_size(
     size: settings::FocusWindowSize,
 ) -> Result<settings::AppSettings, String> {
     let current = settings::set_focus_window_size(&app, size)?;
+    settings_changed(&app);
+    Ok(current)
+}
+
+#[tauri::command]
+pub fn set_show_plan_drag_handles(
+    app: AppHandle,
+    enabled: bool,
+) -> Result<settings::AppSettings, String> {
+    let current = settings::set_show_plan_drag_handles(&app, enabled)?;
     settings_changed(&app);
     Ok(current)
 }

@@ -1,10 +1,10 @@
 use std::sync::Arc;
 
-use chrono::Utc;
+use chrono::{Local, Utc};
 use uuid::Uuid;
 
 use crate::{
-    application::ports::PlanningRepository,
+    application::ports::{PlanningRepository, TaskRepository},
     domain::planning::{
         normalize_description, normalize_note, normalize_title, validate_day, DailyNote,
         DailyRecord, FocusItem, PlanItem,
@@ -16,11 +16,12 @@ use crate::{
 #[derive(Clone)]
 pub struct PlanningService {
     repository: Arc<dyn PlanningRepository>,
+    tasks: Arc<dyn TaskRepository>,
 }
 
 impl PlanningService {
-    pub fn new(repository: Arc<dyn PlanningRepository>) -> Self {
-        Self { repository }
+    pub fn new(repository: Arc<dyn PlanningRepository>, tasks: Arc<dyn TaskRepository>) -> Self {
+        Self { repository, tasks }
     }
 
     pub fn create_plan_item(&self, title: &str, parent_id: Option<&str>) -> AppResult<PlanItem> {
@@ -76,6 +77,25 @@ impl PlanningService {
             .soft_delete_plan_tree(id, Utc::now().timestamp_millis())
     }
 
+    pub fn move_plan_item(
+        &self,
+        id: &str,
+        parent_id: Option<&str>,
+        position: i64,
+    ) -> AppResult<PlanItem> {
+        self.required_plan(id)?;
+        if let Some(parent_id) = parent_id {
+            self.required_plan(parent_id)?;
+        }
+        self.repository.move_plan_item(
+            id,
+            parent_id,
+            position.max(0),
+            Utc::now().timestamp_millis(),
+        )?;
+        self.required_plan(id)
+    }
+
     pub fn add_plan_to_day(&self, plan_item_id: &str, day: &str) -> AppResult<FocusItem> {
         let day = validate_day(day).map_err(AppError::Validation)?;
         let plan = self.required_plan(plan_item_id)?;
@@ -86,8 +106,35 @@ impl PlanningService {
         let item = FocusItem {
             id: Uuid::new_v4().to_string(),
             day,
-            plan_item_id: plan.id,
+            plan_item_id: Some(plan.id),
+            task_id: None,
             title: plan.title,
+            position: now,
+            is_current: false,
+            created_at: now,
+            updated_at: now,
+            completed_at: None,
+        };
+        self.repository.insert_focus_item(&item)?;
+        Ok(item)
+    }
+
+    pub fn add_task_to_day(&self, task_id: &str, day: &str) -> AppResult<FocusItem> {
+        let day = validate_day(day).map_err(AppError::Validation)?;
+        let task = self.tasks.get(task_id, false)?.ok_or(AppError::NotFound)?;
+        if task.completed_at.is_some() {
+            return Err(AppError::Validation("已完成 Todo 不能加入今日专注".into()));
+        }
+        if self.repository.task_focus_exists(&day, task_id)? {
+            return Err(AppError::Validation("这个 Todo 已经加入当天专注".into()));
+        }
+        let now = Utc::now().timestamp_millis();
+        let item = FocusItem {
+            id: Uuid::new_v4().to_string(),
+            day,
+            plan_item_id: None,
+            task_id: Some(task.id),
+            title: task.title,
             position: now,
             is_current: false,
             created_at: now,
@@ -114,10 +161,16 @@ impl PlanningService {
     }
 
     pub fn set_focus_completed(&self, id: &str, completed: bool) -> AppResult<FocusItem> {
-        self.required_focus(id)?;
+        let item = self.required_focus(id)?;
         let now = Utc::now().timestamp_millis();
-        self.repository
-            .set_focus_completed(id, completed.then_some(now), now)?;
+        let today = Local::now().date_naive().format("%Y-%m-%d").to_string();
+        if let Some(task_id) = item.task_id.filter(|_| item.day == today) {
+            self.tasks
+                .set_completed(&task_id, completed.then_some(now), now, &today)?;
+        } else {
+            self.repository
+                .set_focus_completed(id, completed.then_some(now), now)?;
+        }
         self.required_focus(id)
     }
 
